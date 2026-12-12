@@ -39,7 +39,7 @@ cannot fall through within 30 s.
 
 | Path | What it is |
 |---|---|
-| `visualization/cmp-endpoint-visual.html` | Interactive single-file simulation: 3D tool view (wafer face-down on the pad, laser through the pad window), cross-section film profile with history ghosts, raw scatter trace + per-revolution Average/Early/Late curves, rectangular-window judgment, video-style scrubbing. Open in a browser (Three.js from CDN; 2D views work offline). |
+| `visualization/cmp-endpoint-visual.html` | Interactive single-file simulation — **live at https://xumingzhao0401-blip.github.io/cmp-endpoint-lab/visualization/cmp-endpoint-visual.html** : 3D tool view (wafer face-down on the pad, laser through the pad window), cross-section film profile with history ghosts, raw scatter trace + per-revolution Average/Early/Late curves, rectangular-window judgment, video-style scrubbing. Open in a browser (Three.js from CDN; 2D views work offline). |
 | `visualization/算法说明.md` | Model and algorithm notes for the visualization (Chinese): film stack, initiation-stage climb, sampling pipeline, detection, window judgment, verification numbers. |
 | `sim/geometry.js` | Ported sweep geometry from the old repo (window at pad radius 190 mm, wafer centre sweep), pure functions. |
 | `sim/signal.js` | Unified four-stage signal kernel (initiation climb → W plateau → Ti/TiN barrier → oxide interference), identical physics to the visualization; `model:'two-stage'` keeps the old hard-jump model as an ablation baseline. |
