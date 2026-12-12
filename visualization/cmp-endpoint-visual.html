@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>钨 CMP Endpoint 3D 可视化模拟 — Wafer 朝下磨 × Pad Window 激光 × 信号算法</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f172a;color:#e2e8f0}
+  .wrap{max-width:1240px;margin:0 auto;padding:16px}
+  h1{font-size:20px;margin:4px 0 2px} .sub{color:#94a3b8;font-size:13px;line-height:1.6}
+  .card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:14px;margin-top:12px}
+  .card h2{font-size:15px;margin:0 0 8px;color:#fbbf24}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button{background:#334155;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
+  button.on{background:#e11d48;border-color:#e11d48;color:#fff}
+  button.play{background:#059669;border-color:#059669;color:#fff;font-weight:700}
+  label{font-size:13px;color:#cbd5e1} input[type=range]{vertical-align:middle}
+  select{background:#334155;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:5px}
+  .val{color:#fbbf24;font-weight:700;min-width:64px;display:inline-block}
+  canvas{width:100%;height:auto;display:block;background:#f8fafc;border-radius:8px}
+  #gl{width:100%;height:460px;display:block;border-radius:8px;background:#111827;touch-action:none;cursor:grab}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700;background:#475569}
+  .badge.ok{background:#059669}.badge.warn{background:#d97706}.badge.bad{background:#dc2626}
+  .read{font-size:13px;line-height:1.9;color:#cbd5e1} .read b{color:#fff}
+  .note{font-size:12px;color:#94a3b8;line-height:1.7}
+  .nodes button{margin:2px}
+  .chip{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px;border:1px solid rgba(255,255,255,.4)}
+  .glwrap{position:relative}
+  .glhint{position:absolute;left:10px;top:10px;background:rgba(15,23,42,.75);color:#e2e8f0;font-size:12px;padding:5px 10px;border-radius:999px;pointer-events:none}
+  .opctl{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#cbd5e1}
+  .opctl input[type=range]{width:90px}
+#scrub{accent-color:#e11d48;height:22px}
+.nodes button{white-space:nowrap}
+.topbar{position:sticky;top:0;z-index:30;background:#0f172a;border-bottom:1px solid #334155;padding:10px 0 4px}
+.cols{display:grid;grid-template-columns:330px 1fr;gap:14px;align-items:start}
+.rail input[type=range]{width:100%}
+.rail .val{min-width:0}
+@media(max-width:900px){.cols{grid-template-columns:1fr}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body><div class="wrap">
+<h1>钨 CMP Endpoint 3D 可视化模拟</h1>
+<p class="sub">Wafer <b style="color:#fff">正面朝下</b>压在旋转的 Pad 上研磨；激光从 Pad 里的 <b style="color:#fff">Window</b> 向上射出、打到 Wafer 下表面再反射回来。
+670 nm 红光；初始段有启动爬坡（钨表面粗糙散射，见下方说明）；钨清完后若浆料对 oxide 选择比低，尾段转干涉震荡。拖动 3D 画面可旋转视角，滚轮缩放。
+<br>模型：RR(r)=RR<sub>edge</sub>+(RR<sub>center</sub>−RR<sub>edge</sub>)·(1−(r/R)²)，h<sub>W</sub>(r,t)=h<sub>0</sub>−RR(r)·t；清完后 h<sub>ox</sub> 继续减薄，R<sub>ox</sub>=R̄+A·cos(4πn·h<sub>ox</sub>/λ)。</p>
+
+<div class="topbar"><div class="row">
+  <button id="btnPlay" class="play">▶ 播放</button>
+  <button id="btnReset">↺ 重置</button>
+  <label>时间 <span class="val" id="tVal">0.0 s</span></label>
+  <div style="flex:1;min-width:140px;position:relative;padding-bottom:18px">
+    <input type="range" id="scrub" min="0" max="180" step="0.1" value="0" style="width:100%">
+    <div id="scrubMarks" style="position:absolute;left:0;right:0;top:22px;height:10px"></div>
+  </div>
+  <label>速度</label>
+  <select id="speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select>
+  <span class="badge" id="stateBadge">监测中</span>
+</div></div>
+<div class="cols"><div class="rail">
+<div class="card"><h2>控制 — 去除速率分布（直接调中心 / 边缘速率）</h2>
+<div class="row" style="margin-top:10px">
+  <span style="font-size:13px">预设：</span>
+  <button class="preset on" data-c="500" data-e="300">中心快 / 边缘慢</button>
+  <button class="preset" data-c="300" data-e="500">边缘快 / 中心慢</button>
+  <button class="preset" data-c="400" data-e="400">均匀（平着磨下）</button>
+  <button class="preset" data-c="550" data-e="220">边缘极慢（重度 NU）</button>
+</div>
+<div class="row" style="margin-top:10px">
+  <label>中心 RR <span class="val" id="rcVal">500 nm/min</span></label>
+  <input type="range" id="rc" min="200" max="600" step="10" value="500" style="width:140px">
+  <label>边缘 RR <span class="val" id="reVal">300 nm/min</span></label>
+  <input type="range" id="re" min="200" max="600" step="10" value="300" style="width:140px">
+  <label>钨初厚 h₀ <span class="val" id="h0Val">500 nm</span></label>
+  <input type="range" id="h0" min="300" max="800" step="50" value="500" style="width:110px">
+</div>
+<div class="row" style="margin-top:10px">
+  <label>选择比 Sel=W:oxide <span class="val" id="selVal">50 : 1</span></label>
+  <input type="range" id="sel" min="0" max="100" step="1" value="70" style="width:150px">
+  <label><input type="checkbox" id="noise" checked> 加噪声</label>
+  <label><input type="checkbox" id="showFit"> 显示 erf 拟合（默认关：先看 trace 再决定形状）</label>
+  <button id="btnCsv">导出散点 CSV</button>
+</div>
+<div class="row" style="margin-top:10px">
+  <label>阻挡层厚度 h<sub>B0</sub> <span class="val" id="hbVal">30 nm</span></label>
+  <input type="range" id="hb" min="10" max="60" step="5" value="30" style="width:110px">
+  <label>阻挡层反射率 R<sub>B</sub> <span class="val" id="rbVal">0.50</span></label>
+  <input type="range" id="rb" min="0.40" max="0.60" step="0.01" value="0.50" style="width:110px">
+  <span class="note">阻挡层去除速率默认取钨的一半（假设，待实测校准）；钨减薄到 50 nm 以下开始透光下滑。</span>
+</div>
+<div class="row" style="margin-top:10px">
+  <label>W 晶粒尺寸</label>
+  <select id="grain">
+    <option value="1">细晶粒（爬坡短）</option>
+    <option value="2" selected>中晶粒</option>
+    <option value="3">粗晶粒（爬坡长）</option>
+  </select>
+  <span class="note">晶粒越大，启动爬坡越长、初始反射率越低（Xu 等 2016）。</span>
+</div>
+<div class="row" style="margin-top:10px">
+  <span style="font-size:13px">机台曲线（每转聚合）：</span>
+  <select id="traceMode">
+    <option value="avg" selected>Average — 每转采样均值</option>
+    <option value="early">Early — 每转信号最低（最早清掉的点）</option>
+    <option value="late">Late — 每转信号最高（磨得最慢的点）</option>
+  </select>
+  <label>移动平均</label>
+  <select id="maN">
+    <option value="1">不平均</option>
+    <option value="5" selected>前 5 点</option>
+    <option value="10">前 10 点</option>
+  </select>
+  <select id="maType">
+    <option value="trailing" selected>前 N 点（因果，可在线）</option>
+    <option value="centered">前后 N 点（居中，离线）</option>
+  </select>
+  <span class="note">三条曲线同时显示；算法拟合用当前选中的模式。</span>
+</div>
+<div class="row nodes" style="margin-top:10px">
+  <span style="font-size:13px">跳转到：</span>
+  <button data-seek="start">下降开始</button>
+  <button data-seek="early">Early 触发</button>
+  <button data-seek="avg">Average 触发</button>
+  <button data-seek="late">Late 触发</button>
+  <button data-seek="edge">真值 t_edge</button>
+  <button data-seek="barrier">阻挡层清完</button>
+  <span class="note">也可直接点信号曲线跳转到任意时刻；拖动进度条会暂停，松开后恢复播放。</span>
+</div></div>
+
+<div class="card"><h2>矩形窗口判定（window in / out）</h2>
+<div class="row"><label><input type="checkbox" id="winOn" checked> 启用矩形窗口</label>
+<span class="note">配方以 Average 曲线为准；NU 太大时下降拉宽，平均线斜率太缓，窗口抓不到拐点，机台磨到 maxTime。</span></div>
+<div class="row" style="margin-top:10px">
+  <label>判定曲线</label>
+  <select id="winMode">
+    <option value="avg" selected>Average（配方默认）</option>
+    <option value="early">Early</option>
+    <option value="late">Late</option>
+  </select>
+</div>
+<div class="row" style="margin-top:10px">
+  <label>入边</label>
+  <select id="winEntry">
+    <option value="left" selected>左进</option>
+    <option value="top">上进</option>
+    <option value="bottom">下进</option>
+  </select>
+  <label>出边</label>
+  <select id="winExit">
+    <option value="bottom" selected>下出（跌穿，抓拐点）</option>
+    <option value="right">右出（平坦通过）</option>
+    <option value="top">上出（升穿）</option>
+  </select>
+</div>
+<div class="row" style="margin-top:10px">
+  <label>窗口左缘 t₀ <span class="val" id="winT0Val">55 s</span></label>
+  <input type="range" id="winT0" min="0" max="150" step="5" value="55">
+</div>
+<div class="row" style="margin-top:10px">
+  <label>窗口宽 Δt <span class="val" id="winWVal">30 s</span></label>
+  <input type="range" id="winW" min="5" max="90" step="5" value="30">
+</div>
+<div class="row" style="margin-top:10px">
+  <label>窗口顶 <span class="val" id="winTopVal">0.78</span></label>
+  <input type="range" id="winTop" min="0.45" max="0.85" step="0.01" value="0.78">
+</div>
+<div class="row" style="margin-top:10px">
+  <label>窗口高 <span class="val" id="winHVal">0.44</span></label>
+  <input type="range" id="winH" min="0.10" max="0.60" step="0.02" value="0.44">
+</div>
+<div class="row" style="margin-top:10px">
+  <label>maxTime 上限 <span class="val" id="maxTVal">150 s</span></label>
+  <input type="range" id="maxT" min="100" max="180" step="5" value="150">
+</div>
+<p class="note">判定逻辑（Applied 固定 logic window 式，US20230415302）：曲线按设定入边进框、按设定出边出框，才算抓到拐点；斜率太缓时只能右出，判定失败，机台磨到 maxTime 停机。试试：均匀档 Average 能左进下出；切到中心快或边缘极慢，Average 只能左进右出。</p>
+</div>
+
+<div class="card"><h2>3D 显示 — 分层半透明 · 展开 · 剖切</h2>
+<div class="row">
+  <span class="opctl"><span class="chip" style="background:#7c3aed"></span>抛光头 <input type="range" id="opCarrier" min="0.1" max="1" step="0.05" value="0.35"></span>
+  <span class="opctl"><span class="chip" style="background:#38bdf8"></span>Si <input type="range" id="opSi" min="0.1" max="1" step="0.05" value="0.55"></span>
+  <span class="opctl"><span class="chip" style="background:#22d3ee"></span>oxide <input type="range" id="opOx" min="0.1" max="1" step="0.05" value="0.65"></span>
+  <span class="opctl"><span class="chip" style="background:#f59e0b"></span>钨 W <input type="range" id="opW" min="0.1" max="1" step="0.05" value="0.9"></span>
+  <span class="opctl"><span class="chip" style="background:#a78bfa"></span>阻挡层 <input type="range" id="opB" min="0.1" max="1" step="0.05" value="0.85"></span>
+  <span class="opctl"><span class="chip" style="background:#64748b"></span>Pad <input type="range" id="opPad" min="0.1" max="1" step="0.05" value="0.8"></span>
+</div>
+<div class="row" style="margin-top:10px">
+  <label>分层展开 <span class="val" id="exVal">0%</span></label>
+  <input type="range" id="explode" min="0" max="100" step="5" value="0" style="width:160px">
+  <label><input type="checkbox" id="cutaway"> 剖切开看内部（切掉前半）</label>
+  <label><input type="checkbox" id="autorot"> 自动旋转</label>
+  <button id="btnViewReset">复位视角</button>
+  <span class="note">展开、剖切只为看清分层，不改变物理与信号。</span>
+</div></div>
+
+</div><div class="main">
+<div class="card"><h2>光学信号 S(t) — 原始采样散点 + 每转 Average / Early / Late 曲线 + 矩形窗口判定（点曲线可跳转时间）</h2>
+<canvas id="cvSig" width="1000" height="420"></canvas>
+<p class="read" id="sigRead"></p>
+<p class="read" id="winRead"></p></div>
+
+<div class="card"><h2>算法状态</h2>
+<p class="read"><span id="stateText"></span></p>
+<p class="read" id="algoRead"></p>
+<p class="note">完整算法说明见同目录文件 <a href="算法说明.md" style="color:#fbbf24">算法说明.md</a>（模型、检测算法、验证数字、文献与专利出处）。</p></div>
+<div class="card"><h2>截面膜厚剖面 — 同一时刻的 h(r)（纵向夸大）+ 历史 profile 虚线</h2>
+<div class="row"><label><input type="checkbox" id="showGhost" checked> 显示历史 profile（RTPC fullscan 式）</label>
+<span class="note">琥珀虚线 = 5 / 10 / 20 s 前的 profile（越淡越久远），灰虚线 = 初始 profile；淡琥珀带 = 最近 8 s 磨掉的部分，磨掉后不立马消失、随时间渐淡。</span></div>
+<canvas id="cvProfile" width="1000" height="300"></canvas>
+<p class="read" id="profileRead"></p></div>
+
+<div class="card"><h2>3D — Wafer 朝下压在 Pad 上研磨（厚度夸大，间隙夸大；转速放慢演示）</h2>
+<div class="glwrap"><canvas id="gl"></canvas><div class="glhint">拖动旋转 · 滚轮 / 双指缩放 · 双击复位视角</div></div>
+<div class="row" style="margin-top:8px">
+  <span style="font-size:13px">视角：</span>
+  <button class="view on" data-v="iso">斜视</button>
+  <button class="view" data-v="side">侧面</button>
+  <button class="view" data-v="top">俯视</button>
+  <button class="view" data-v="low">低角度（看激光束）</button>
+  <span class="note" id="glNote">拖动旋转 · 滚轮缩放</span>
+</div>
+<p class="note">自上而下：抛光头（紫，半透明）→ Si 基底（天蓝，半透明）→ oxide（青，半透明，底面亮度随干涉相位变化）→ 阻挡层（浅紫，随半径变薄）→ 钨（琥珀色，随半径变薄；清完处露出阻挡层，再露出青色 oxide）。
+Pad（灰，半透明圆盘）随 Platen 转，红色矩形 Window（透明聚氨酯塞，阶梯两段，见下方说明）每转经过 Wafer 下方一次，激光束（红）只在 Window 对准 Wafer 时亮起。
+各层不透明度可在上方单独调；分层展开或剖切后，每一层都看得见。</p></div>
+
+</div></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+// ================= 物理 =================
+const R=150, TMAX=180, NR=60;
+let RR_C=500, RR_E=300, HW0=500, SEL=50, noiseOn=true, showFit=false;
+let HB0=30, RB=0.50, RBR=0.5; // 阻挡层厚度 nm、反射率、去除速率=钨的一半（假设，待实测校准）
+// 启动爬坡（initiation stage，Xu 等 2016）：粗糙度随磨掉量指数衰减；镜面反射率按 Bennett-Porteus 散射因子压低。
+let GRAIN=2; // 1=细晶粒 2=中晶粒 3=粗晶粒
+const GRAIN_P={1:{s0:20,D:100},2:{s0:30,D:150},3:{s0:45,D:250}}; // 初始粗糙度 σ0(nm)，平整化特征去除量 D(nm)
+const SIG_MIN=5; // 平整后残余粗糙度 nm
+const stabT=()=>GRAIN_P[GRAIN].D/RR_MEAN()*60; // 启动爬坡基本结束时刻（平均半径磨掉 D）
+const roughSigma=(r,tt)=>{const g=GRAIN_P[GRAIN]; return SIG_MIN+(g.s0-SIG_MIN)*Math.exp(-(RR(r)/60*tt)/g.D)};
+const scatterF=(r,tt)=>{const s=roughSigma(r,tt); return Math.exp(-Math.pow(4*Math.PI*s/670,2))};
+let t=0, playing=false, speed=2, lastTs=null;
+let showGhost=true;
+const RR_MEAN=()=> (RR_C+RR_E)/2;
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let x=Math.imul(a^a>>>15,1|a);x=x+Math.imul(x^x>>>7,61|x)^x;return((x^x>>>14)>>>0)/4294967296}}
+function erf(x){const s=x<0?-1:1;x=Math.abs(x);const t=1/(1+0.3275911*x);
+  const y=1-((((1.061405429*t-1.453152027)*t+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-x*x); return s*y}
+const RR=r=>RR_E+(RR_C-RR_E)*(1-Math.pow(r/R,2)); // nm/min
+const tcW=r=>HW0/RR(r)*60; // 钨清完
+const tc=r=>tcW(r);
+const tcB=r=>tcW(r)+HB0/(RR(r)*RBR)*60; // 阻挡层清完（oxide 露出）
+const hW=(r,tt)=>Math.max(0,HW0-RR(r)/60*tt);
+const hB=(r,tt)=>{const w=tcW(r); if(tt<=w) return HB0; return Math.max(0,HB0-RR(r)*RBR/60*(tt-w))};
+const hOx=(r,tt)=>{const c=tcB(r); if(tt<=c) return 1000; return Math.max(0,1000-(RR_MEAN()/SEL)/60*(tt-c))};
+// 光学信号：钨 0.72 -> 阻挡层 RB(0.50) -> oxide 干涉值，连续渐变（瀑布式下降）。
+// 钨减薄到 50 nm 以下开始透光（趋肤深度约 19 nm），向阻挡层值下滑；阻挡层减薄时向 oxide 值下滑。
+// 阻挡层机制：Cui 等，ECS J. Solid State Sci. Technol. 6(9) P633 (2017)，DOI 10.1149/2.0261709jss。
+function Ropt(r,tt){
+  const hw=hW(r,tt);
+  let v;
+  if(hw>=50) v=0.72;
+  else if(hw>0) v=RB+(0.72-RB)*(hw/50);
+  else{const hb=hB(r,tt), ro=0.42+0.22*Math.cos(4*Math.PI*1.46*hOx(r,tt)/670);
+    v=ro+(RB-ro)*(hb/HB0);}
+  // 启动爬坡：钨表面粗糙、大晶粒散射激光，镜面反射率被压低；随磨掉量增加表面被平整化，散射减弱，反射率爬升到平台值。只影响钨还在的区域。
+  if(hw>0){const f=scatterF(r,tt); v*=1+(f-1)*(hw>=50?1:hw/50);}
+  return v;
+}
+function trueEdge(){let m=0;for(let j=0;j<NR;j++)m=Math.max(m,tc((j+0.5)/NR*R));return m}
+function clearedFrac(tt){let c=0;for(let j=0;j<NR;j++)if(hW((j+0.5)/NR*R,tt)<=0)c++;return c/NR}
+let raw=[], traces={}, fit=null, triggered=null, fitTimer=0, trigByMode={};
+let traceMode='avg', maN=5, maType='trailing'; // 机台口径：每转聚合 + 前 5/10 点移动平均
+const WP=93*Math.PI/30, TREV=60/93; // platen 93 rpm，每转 0.645 s
+// 激光采样半径 r_hit(t)：Window 在 Pad 半径 190 mm 随 Platen 转，Wafer 中心 0.1 Hz 扫掠（旧仓几何）
+function rHitAt(tt){
+  const ew=190+30*Math.sin(2*Math.PI*0.1*tt);
+  const rx=190*Math.cos(WP*tt)-ew, ry=190*Math.sin(WP*tt);
+  return Math.sqrt(rx*rx+ry*ry);
+}
+// 原始采样：仅 Window 对准 Wafer（r_hit<=150）时采样，10 ms 一点。
+// 180 s 内约 4,600 点（命中率约 26%），不是 18,000 点——机台原始文件若真是上万点，
+// 应是软件每 10 ms 记一个值的 trace（含未命中时隙或已聚合），不是探测器原始采样，待用户核对。
+// 矩形窗口判定（window in/out，Applied 固定 logic window 式 US20230415302）：
+// 配方在 trace 上放一个固定方框，判定曲线按设定入边进框、按设定出边出框，才算抓到拐点；
+// NU 太大时 Average 曲线下降拉宽、斜率太缓，只能右出（平坦通过），判定失败，机台磨到 maxTime。
+let winOn=true, winMode='avg', winEntry='left', winExit='bottom';
+let winT0=55, winW=30, winTop=0.78, winH=0.44, maxTime=150; // 默认框底 0.34：均匀档能跌穿，大 NU 时 Average 跌不完只能右出
+let winResult=null;
+function judgeWindow(){
+  if(!winOn||!traces[winMode]){winResult=null;return}
+  const a=traces[winMode], t1=winT0+winW, yTop=winTop, yBot=winTop-winH;
+  const val=tt=>{
+    if(tt<=a[0].t) return a[0].v;
+    for(let i=1;i<a.length;i++){ if(a[i].t>=tt){ const p=a[i-1],q=a[i]; return p.v+(q.v-p.v)*(tt-p.t)/Math.max(1e-9,q.t-p.t) } }
+    return a[a.length-1].v;
+  };
+  const inside=(tt,v)=>tt>=winT0&&tt<=t1&&v>=yBot&&v<=yTop;
+  let entry=null, exit=null, pt=0, pv=val(0);
+  for(let tt=0.05;tt<=TMAX;tt+=0.05){
+    const v=val(tt), inn=inside(tt,v), was=inside(pt,pv);
+    if(inn&&!was&&!entry){
+      let edge;
+      if(pt<winT0){ const v0=val(winT0); edge=(v0>=yBot&&v0<=yTop)?'left':(v0>yTop?'top':'bottom'); }
+      else edge=pv>yTop?'top':'bottom';
+      entry={edge,t:tt,v};
+    }
+    if(!inn&&was&&entry&&!exit){
+      let edge;
+      if(pt<t1&&tt>=t1){ const v1=val(t1); edge=(v1>=yBot&&v1<=yTop)?'right':(v1<yBot?'bottom':'top'); }
+      else edge=v<yBot?'bottom':(v>yTop?'top':'right');
+      exit={edge,t:tt,v};
+      break;
+    }
+    pt=tt; pv=v;
+  }
+  if(entry&&!exit&&t1<=TMAX) exit={edge:'right',t:t1,v:val(t1)};
+  winResult={entry,exit,ok:!!(entry&&exit&&entry.edge===winEntry&&exit.edge===winExit)};
+}
+function recompute(){
+  const rng=mulberry32(20261211);
+  raw=[];
+  for(let tt=0;tt<=TMAX;tt+=0.01){
+    const rh=rHitAt(tt);
+    if(rh<=R) raw.push({t:tt,r:rh,v:Ropt(rh,tt)+(noiseOn?(rng()+rng()+rng()-1.5)*0.012:0)});
+  }
+  buildTraces(); fit=null;triggered=null;trigByMode={};fitTimer=0;
+  judgeWindow();
+  syncNodes();syncScrubMarks();
+}
+// 每转聚合：Average=该转内采样均值；Early=该转内信号最低（最早清掉的点）；Late=该转内信号最高（磨得最慢的点）
+function buildTraces(){
+  const modes={avg:[],early:[],late:[]};
+  for(let k=0;k*TREV<TMAX;k++){
+    const pts=raw.filter(s=>s.t>=k*TREV&&s.t<(k+1)*TREV);
+    if(pts.length<3) continue;
+    const tm=pts.reduce((a,p)=>a+p.t,0)/pts.length;
+    const vs=pts.map(p=>p.v);
+    modes.avg.push({t:tm,v:vs.reduce((a,b)=>a+b,0)/vs.length});
+    modes.early.push({t:tm,v:Math.min.apply(null,vs)});
+    modes.late.push({t:tm,v:Math.max.apply(null,vs)});
+  }
+  for(const m of ['avg','early','late']){
+    const a=modes[m], n=a.length;
+    modes[m]=a.map((p,i)=>{
+      let s=0,c=0;
+      if(maType==='trailing'){for(let j=Math.max(0,i-maN+1);j<=i;j++){s+=a[j].v;c++}}
+      else{const h=Math.floor(maN/2);for(let j=i-h;j<=i+h;j++){if(j>=0&&j<n){s+=a[j].v;c++}}}
+      return {t:p.t,v:s/c};
+    });
+  }
+  traces=modes;
+}
+function traceAt(mode,tt){const a=traces[mode];if(!a||!a.length)return NaN;let best=a[0];for(const p of a){if(p.t<=tt)best=p;else break}return best.v}
+function fitErf(mode){
+  // 拟合前截断：台阶后 oxide 干涉震荡会把单台阶 erf 拟合拖偏。
+  // 基线取前 15 点中位数；跌落>0.04 后，截到曲线首次接近其跌后最低值（最低+0.05）处——
+  // 即台阶底部；抹宽的 Average 曲线下降中途的干涉小起伏到不了这个深度，不会提前截断。
+  // 至少保留跌落点后 15 个点（Early 的陡台阶底部来得快，全靠这 15 个点定住拟合）；
+  // 若始终到不了最低+0.05，截到跌落点后 60 s。
+  // 另：拟合的 t50 不得超出截断时刻前 5 s，防止拟合去追台阶后的震荡。
+  const a0=traces[mode].filter(p=>p.t<=t&&p.t>=stabT()); // 拟合从爬坡结束起算，排除启动爬坡段
+  if(a0.length<40) return null;
+  const base=plateauBase(a0); if(base===null) return null;
+  let cut=a0.length;
+  const iDrop=a0.findIndex(p=>p.t>=stabT()+15&&p.v<base-0.04);
+  if(iDrop>0){
+    const postMin=Math.min.apply(null,a0.slice(iDrop).map(p=>p.v));
+    const iBottom=a0.findIndex((p,i)=>i>=iDrop&&p.v<postMin+0.05);
+    cut=iBottom>=0?Math.max(iBottom+3,iDrop+15):Math.min(a0.length,iDrop+93);
+  }
+  const a=a0.slice(0,cut);
+  if(a.length<40) return null; let best=null;
+  const t50max=Math.max(32,a[a.length-1].t-5);
+  for(let t50=30;t50<=t50max;t50+=2) for(let w=2;w<=30;w+=2){
+    let n=a.length,sF=0,sFF=0,sS=0,sFS=0;
+    const F=a.map(p=>0.5*(1+erf((p.t-t50)/(w*1.41421356))));
+    for(let i=0;i<n;i++){sF+=F[i];sFF+=F[i]*F[i];sS+=a[i].v;sFS+=F[i]*a[i].v}
+    const det=n*sFF-sF*sF; if(Math.abs(det)<1e-9) continue;
+    const S0=(sS*sFF-sF*sFS)/det, dS=(n*sFS-sF*sS)/det;
+    if(dS>-0.05) continue;
+    let sse=0; for(let i=0;i<n;i++){const e=a[i].v-(S0+dS*F[i]);sse+=e*e}
+    if(!best||sse<best.sse) best={t50,w,S0,dS,sse};
+  }
+  // 收敛判据：w 超过 15 s 或 t50 顶到允许上限，说明拟合不是在拟台阶本身——
+  // 要么台阶根本不是单 erf 形（低选择比下 Average 曲线中段会被已清区的干涉回升顶起来），
+  // 要么拟合追上了台阶后的干涉下跌（Late 曲线的小台阶后紧跟干涉波谷）。此时只报不收敛，不给数字。
+  if(best) best.converged=best.w<=15&&best.t50<t50max-1;
+  return best;
+}
+// 平台基线：启动爬坡结束后（25–40 s）的信号中位数；触发检测只看 40 s 后的点，爬坡段不参与触发判定。
+function plateauBase(a){
+  const w=a.filter(p=>p.t>=stabT()&&p.t<=Math.min(t,stabT()+15)).map(p=>p.v).sort((x,y)=>x-y);
+  if(w.length<5) return null;
+  return w[Math.floor(w.length/2)];
+}
+function updateAlgo(){
+  if(t<stabT()){fit=null;return}
+  if(fitTimer>0){fitTimer-=0.1;return} fitTimer=1.0;
+  for(const mode of ['avg','early','late']){
+    // 阈值触发（机台做法）：曲线连续 5 转低于基线 0.20（接近阻挡层水平）即触发，记录首次触发时刻。
+    // 5 转去抖是必要的：单转采样未必扫到最慢的边缘环，Late 的转内最大值会因覆盖不全而偶发低值。
+    const a=traces[mode];
+    const base=plateauBase(a); if(base===null) continue;
+    let thr=null,cnt=0; for(const p of a){ if(p.t>t) break; if(p.t<stabT()+15) continue; if(p.v<base-0.20){cnt++; if(cnt>=5){thr=p.t;break}} else cnt=0 }
+    const f=showFit?fitErf(mode):null;
+    const pred=f?f.t50+1.645*f.w:null;
+    if(thr!==null && !trigByMode[mode]) trigByMode[mode]={t:thr,pred,via:'阈值触发'};
+    if(mode===traceMode) fit=f;
+    if(mode===traceMode && !triggered && trigByMode[mode]) triggered={t:trigByMode[mode].t,pred:trigByMode[mode].pred,via:'阈值触发'};
+  }
+  if(!triggered && showFit && fit){
+    const pred=fit.t50+1.645*fit.w;
+    if(t>pred+20){
+      let zc=0,prev=0; for(let tt=Math.max(0,pred);tt<=t;tt+=0.5){const d=traceAt(traceMode,tt)-(fit.S0+fit.dS); if(prev!==0&&Math.sign(d)!==prev)zc++; prev=Math.sign(d)}
+      if(zc>=3) triggered={t,pred,via:'震荡兜底'};
+    }
+  }
+  syncNodes();syncScrubMarks();
+}
+// ================= 跳转与进度条刻度 =================
+// 跳转：把时间与算法状态一起回退到该时刻（触发记录只计入跳转时刻之前的数据），再重新算到该时刻。
+function seekTo(tt){
+  t=Math.max(0,Math.min(TMAX,tt));
+  trigByMode={}; triggered=null; fit=null; fitTimer=0;
+  updateAlgo();
+  $('scrub').value=t; $('tVal').textContent=t.toFixed(1)+' s';
+  syncNodes();syncScrubMarks();
+}
+function markTime(key){
+  switch(key){
+    case 'start': return tc(0);
+    case 'early': return trigByMode.early?trigByMode.early.t:tc(0);
+    case 'avg': return trigByMode.avg?trigByMode.avg.t:tc(R*0.5);
+    case 'late': return trigByMode.late?trigByMode.late.t:trueEdge();
+    case 'edge': return trueEdge();
+    case 'barrier': return tcB(R*0.98);
+  }
+  return 0;
+}
+const MARK_DEFS=[
+  {key:'start', col:'#94a3b8', label:'下降开始'},
+  {key:'early', col:'#059669', label:'Early 触发'},
+  {key:'avg', col:'#e11d48', label:'Average 触发'},
+  {key:'late', col:'#2563eb', label:'Late 触发'},
+  {key:'edge', col:'#059669', label:'真值 t_edge'},
+  {key:'barrier', col:'#a78bfa', label:'阻挡层清完'},
+];
+const markEls={};
+function initMarks(){
+  const c=$('scrubMarks'); if(!c) return;
+  MARK_DEFS.forEach(d=>{const el=document.createElement('div');
+    el.style.cssText=`position:absolute;top:0;width:3px;height:9px;background:${d.col};border-radius:1px;transform:translateX(-1px)`;
+    c.appendChild(el); markEls[d.key]=el});
+}
+function markConfirmed(key){
+  if(key==='early') return !!trigByMode.early;
+  if(key==='avg') return !!trigByMode.avg;
+  if(key==='late') return !!trigByMode.late;
+  return true;
+}
+function syncScrubMarks(){
+  if(!markEls.start) return;
+  for(const d of MARK_DEFS){
+    const el=markEls[d.key], tt=markTime(d.key), ok=markConfirmed(d.key);
+    el.style.left=(tt/TMAX*100)+'%';
+    el.style.opacity=ok?'1':'0.45';
+    el.title=d.label+' '+tt.toFixed(1)+' s'+(ok?'':'（预测，尚未触发）');
+  }
+}
+const NODE_NAMES={start:'下降开始',early:'Early 触发',avg:'Average 触发',late:'Late 触发',edge:'真值 t_edge',barrier:'阻挡层清完'};
+function syncNodes(){
+  document.querySelectorAll('.nodes button').forEach(b=>{
+    const k=b.dataset.seek, tt=markTime(k), ok=markConfirmed(k);
+    b.textContent=NODE_NAMES[k]+' '+(ok?'':'~')+tt.toFixed(1)+'s';
+  });
+}
+// ================= 3D =================
+const U=1/50; // 场景单位：1 unit = 50 mm
+const R_U=R*U, PAD_R=387.5*U, WIN_R=190*U, GROUP_Y=1.4;
+let renderer, scene, camera, padGroup, waferGroup, winMesh, beamMesh, spotMesh, spotLight, oxMesh, bMesh, wMesh;
+let carrierMesh, siMesh, padMesh, padTopMesh;
+let camTheta=-0.65, camPhi=1.08, camDist=13;
+let explodeV=0, cutawayOn=false, autoRot=false, velTheta=0, velPhi=0, dragging=false;
+let clipPlane=null;
+const camTarget=new THREE.Vector3(2.2,0.6,0);
+function wVis(r,tt){return hW(r,tt)/500*0.55}
+function bVis(r,tt){return hB(r,tt)/500*0.55}
+function oxVis(r,tt){return hOx(r,tt)/1000*0.35}
+function initGL(){
+  const cv=document.getElementById('gl');
+  renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  scene=new THREE.Scene(); scene.background=new THREE.Color(0x111827);
+  camera=new THREE.PerspectiveCamera(45,2,0.1,100);
+  scene.add(new THREE.AmbientLight(0xffffff,0.75));
+  const dl=new THREE.DirectionalLight(0xffffff,1.4); dl.position.set(6,12,8); scene.add(dl);
+  const dl2=new THREE.DirectionalLight(0xffffff,0.5); dl2.position.set(-6,4,-6); scene.add(dl2);
+  // Pad（半透明，便于看到 Window 与激光）
+  padGroup=new THREE.Group(); scene.add(padGroup);
+  padMesh=new THREE.Mesh(new THREE.CylinderGeometry(PAD_R,PAD_R,0.6,72),
+    new THREE.MeshStandardMaterial({color:0x64748b,roughness:0.95,transparent:true,opacity:0.8})); padMesh.position.y=-0.3; padGroup.add(padMesh);
+  padTopMesh=new THREE.Mesh(new THREE.CylinderGeometry(PAD_R,PAD_R,0.02,72),
+    new THREE.MeshStandardMaterial({color:0x7d8aa0,roughness:0.9,transparent:true,opacity:0.8})); padTopMesh.position.y=0.005; padGroup.add(padTopMesh);
+  // Window：矩形透明聚氨酯塞，阶梯两段（上段在 covering 层、下段在 backing/Suba 层，US 7,255,629 B2）；
+  // 长轴沿 Pad 径向，中心在 Pad 半径 190 mm 处；矩形尺寸为示意。
+  const winMat=new THREE.MeshStandardMaterial({color:0xfca5a5,emissive:0xef4444,emissiveIntensity:0.4,roughness:0.4});
+  winMesh=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.35,0.6),winMat);
+  winMesh.position.set(WIN_R,-0.17,0); padGroup.add(winMesh);
+  const winMeshLow=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.31,0.45),winMat);
+  winMeshLow.position.set(WIN_R,-0.45,0); padGroup.add(winMeshLow);
+  // 中心轴标记
+  const axis=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,1.2,12),
+    new THREE.MeshStandardMaterial({color:0xe2e8f0})); axis.position.y=0.6; scene.add(axis);
+  // Wafer group（原点在 Si 顶面）
+  waferGroup=new THREE.Group(); waferGroup.position.y=GROUP_Y; scene.add(waferGroup);
+  // 各膜层不同颜色 + 半透明：紫=抛光头，天蓝=Si，青=oxide，琥珀=钨
+  carrierMesh=new THREE.Mesh(new THREE.CylinderGeometry(R_U+0.25,R_U+0.25,0.5,64),
+    new THREE.MeshStandardMaterial({color:0x7c3aed,roughness:0.6,metalness:0.2,transparent:true,opacity:0.35})); carrierMesh.position.y=0.25; waferGroup.add(carrierMesh);
+  siMesh=new THREE.Mesh(new THREE.CylinderGeometry(R_U,R_U,0.5,64),
+    new THREE.MeshStandardMaterial({color:0x38bdf8,roughness:0.45,metalness:0.2,transparent:true,opacity:0.55})); siMesh.position.y=-0.25; waferGroup.add(siMesh);
+  oxMesh=new THREE.Mesh(new THREE.BufferGeometry(),
+    new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:0.35,metalness:0.1,transparent:true,opacity:0.65}));
+  waferGroup.add(oxMesh);
+  bMesh=new THREE.Mesh(new THREE.BufferGeometry(),
+    new THREE.MeshStandardMaterial({color:0xa78bfa,roughness:0.4,metalness:0.3,transparent:true,opacity:0.85}));
+  waferGroup.add(bMesh);
+  wMesh=new THREE.Mesh(new THREE.BufferGeometry(),
+    new THREE.MeshStandardMaterial({color:0xf59e0b,roughness:0.35,metalness:0.3,transparent:true,opacity:0.9}));
+  waferGroup.add(wMesh);
+  clipPlane=new THREE.Plane(new THREE.Vector3(0,0,-1),0);
+  renderer.localClippingEnabled=true;
+  // 激光束与光斑
+  beamMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,1,16),
+    new THREE.MeshBasicMaterial({color:0xef4444,transparent:true,opacity:0.85}));
+  beamMesh.visible=false; scene.add(beamMesh);
+  spotMesh=new THREE.Mesh(new THREE.CircleGeometry(0.2,24),
+    new THREE.MeshBasicMaterial({color:0xf87171}));
+  spotMesh.rotation.x=Math.PI/2; spotMesh.visible=false; scene.add(spotMesh);
+  spotLight=new THREE.PointLight(0xef4444,0,4); scene.add(spotLight);
+  // 相机交互：单指/鼠标拖动旋转（带惯性），双指捏合缩放，滚轮缩放，双击复位
+  const pointers=new Map(); let lastMid=null, lastPinch=0;
+  cv.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});cv.setPointerCapture(e.pointerId);dragging=true;velTheta=0;velPhi=0;lastMid=null;lastPinch=0});
+  cv.addEventListener('pointermove',e=>{
+    if(!pointers.has(e.pointerId))return;
+    const prev=pointers.get(e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===1){
+      const dx=e.clientX-prev.x, dy=e.clientY-prev.y;
+      camTheta-=dx*0.006; camPhi=Math.max(0.15,Math.min(1.5,camPhi-dy*0.005));
+      velTheta=-dx*0.006; velPhi=-dy*0.005;
+    }else if(pointers.size===2){
+      const pts=[...pointers.values()];
+      const mid={x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2};
+      const pinch=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      if(lastMid){camTheta-=(mid.x-lastMid.x)*0.006;camPhi=Math.max(0.15,Math.min(1.5,camPhi-(mid.y-lastMid.y)*0.005))}
+      if(lastPinch>0)camDist=Math.max(6,Math.min(30,camDist*lastPinch/pinch));
+      lastMid=mid; lastPinch=pinch;
+    }
+  });
+  const endPointer=e=>{pointers.delete(e.pointerId);if(pointers.size===0){dragging=false;lastMid=null;lastPinch=0}};
+  cv.addEventListener('pointerup',endPointer); cv.addEventListener('pointercancel',endPointer);
+  cv.addEventListener('wheel',e=>{e.preventDefault();camDist=Math.max(6,Math.min(30,camDist*(1+Math.sign(e.deltaY)*0.08)))},{passive:false});
+  cv.addEventListener('dblclick',()=>{camTheta=-0.65;camPhi=1.08;camDist=13});
+  resizeGL();
+}
+function resizeGL(){
+  const cv=document.getElementById('gl'); const w=cv.clientWidth||1000, h=460;
+  renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix();
+}
+function latheGeo(bottomFn, topFn){
+  const NP=25, pts=[];
+  for(let i=0;i<=NP;i++){const r=i/NP*R_U; pts.push(new THREE.Vector2(r,bottomFn(r/U)))}
+  for(let i=NP;i>=0;i--){const r=i/NP*R_U; pts.push(new THREE.Vector2(r,topFn(r/U)))}
+  return new THREE.LatheGeometry(pts,64);
+}
+function buildStack(){
+  const oxGeo=latheGeo(r=>-oxVis(r,t),()=>0);
+  // oxide 底面按干涉相位着色（profile 点 0..NP 为底面，NP+1.. 为顶面）
+  const NP=25, SEG=64, pos=oxGeo.attributes.position, colors=new Float32Array(pos.count*3);
+  for(let vi=0;vi<pos.count;vi++){
+    const pi=Math.floor(vi/(SEG+1));
+    let cr=0.37,cg=0.65,cb=0.98;
+    if(pi<=NP){const r=pi/NP*R; const b=0.45+0.55*(Ropt(r,t)-0.2)/0.52; cr*=b;cg*=b;cb*=b}
+    colors[vi*3]=cr;colors[vi*3+1]=cg;colors[vi*3+2]=cb;
+  }
+  oxGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));
+  oxMesh.geometry.dispose(); oxMesh.geometry=oxGeo;
+  // 阻挡层：oxide 底面 -oxVis(r) 之下，厚度 bVis(r)
+  const bGeo=latheGeo(r=>-(oxVis(r,t)+bVis(r,t)), r=>-oxVis(r,t));
+  bMesh.geometry.dispose(); bMesh.geometry=bGeo;
+  // W 层：顶面贴在阻挡层底面，底面再往下 -wVis(r)；清完处留 0.005 薄片藏进阻挡层内，避免重合闪烁
+  const wGeo=latheGeo(
+    r=>{const hw=hW(r,t); return -(oxVis(r,t)+bVis(r,t)+(hw>0?wVis(r,t):-0.005))},
+    r=>-(oxVis(r,t)+bVis(r,t)));
+  wMesh.geometry.dispose(); wMesh.geometry=wGeo;
+}
+function updateGL(){
+  // 分层展开：各层沿 Y 拉开（仅显示用，不改变物理）
+  carrierMesh.position.y=0.25+explodeV*1.5;
+  siMesh.position.y=-0.25+explodeV*0.75;
+  oxMesh.position.y=0;
+  bMesh.position.y=-explodeV*0.375;
+  wMesh.position.y=-explodeV*0.75;
+  // Wafer 扫掠：中心偏心 e_w(t)，0.1 Hz 正弦（旧仓 getSweepPos 同款）
+  const eW=(190+30*Math.sin(2*Math.PI*0.1*t))*U;
+  waferGroup.position.x=eW;
+  padGroup.rotation.y=-93*Math.PI/30*t*0.08;
+  waferGroup.rotation.y=87*Math.PI/30*t*0.08;
+  buildStack();
+  // Window 世界位置
+  const ang=padGroup.rotation.y, wx=Math.cos(ang)*WIN_R, wz=-Math.sin(ang)*WIN_R;
+  const dx=wx-eW, dz=wz-0, rHit=Math.sqrt(dx*dx+dz*dz)/U; // mm
+  const hit=rHit<=R;
+  winMesh.material.emissiveIntensity=hit?1.6:0.35;
+  if(hit){
+    const yTop=GROUP_Y-explodeV*0.75-oxVis(rHit,t)-bVis(rHit,t)-wVis(rHit,t);
+    beamMesh.visible=true; spotMesh.visible=true;
+    beamMesh.scale.y=Math.max(0.05,yTop); beamMesh.position.set(wx,yTop/2,wz);
+    spotMesh.position.set(wx,yTop-0.01,wz);
+    spotLight.position.set(wx,yTop+0.1,wz); spotLight.intensity=2.5;
+    document.getElementById('glNote').textContent=`激光命中：采样半径 r=${rHit.toFixed(0)} mm（Window 对准 Wafer）`;
+  }else{
+    beamMesh.visible=false; spotMesh.visible=false; spotLight.intensity=0;
+    document.getElementById('glNote').textContent='激光未命中：Window 转出 Wafer 下方，等待下一转';
+  }
+  camera.position.set(camTarget.x+camDist*Math.sin(camPhi)*Math.cos(camTheta),
+    camTarget.y+camDist*Math.cos(camPhi), camTarget.z+camDist*Math.sin(camPhi)*Math.sin(camTheta));
+  camera.lookAt(camTarget);
+  renderer.render(scene,camera);
+}
+// ================= 2D 面板 =================
+const $=id=>document.getElementById(id);
+const cvP=$('cvProfile').getContext('2d'), cvS=$('cvSig').getContext('2d');
+function drawProfile(){
+  const W=1000,H=300; cvP.clearRect(0,0,W,H);
+  const x0=40,x1=960, yBase=250, s=0.085;
+  const X=r=>x0+(r+R)/(2*R)*(x1-x0);
+  cvP.fillStyle='#64748b';cvP.font='12px sans-serif';cvP.textAlign='center';
+  cvP.fillText('晶圆半径 r (mm) →',500,292);
+  [-150,-100,-50,0,50,100,150].forEach(r=>cvP.fillText(r,X(r),268));
+  cvP.fillStyle='#334155'; cvP.fillRect(x0,yBase,x1-x0,26);
+  cvP.fillStyle='#94a3b8'; cvP.fillText('Si 基底',500,yBase+17);
+  const nb=120, bw=(x1-x0)/nb;
+  for(let i=0;i<nb;i++){
+    const r=-R+(i+0.5)/nb*2*R, hw=hW(r,t), hb=hB(r,t), ho=hOx(r,t), x=x0+i*bw;
+    cvP.fillStyle='#22d3ee'; cvP.fillRect(x,yBase-ho*s,bw+0.5,ho*s);
+    if(hb>0){cvP.fillStyle='#a78bfa'; cvP.fillRect(x,yBase-ho*s-hb*s,bw+0.5,hb*s)}
+    if(hw>0){cvP.fillStyle='#f59e0b'; cvP.fillRect(x,yBase-ho*s-hb*s-hw*s,bw+0.5,hw*s)}
+  }
+  // 历史 profile（RTPC fullscan 式）：磨掉的部分不立马消失——
+  // 淡琥珀带 = 最近 8 s 磨掉的；琥珀虚线 = 5/10/20 s 前的 W 顶面；灰虚线 = 初始 profile。
+  if(showGhost){
+    const topY=(r,tt)=>yBase-(hOx(r,tt)+hB(r,tt)+hW(r,tt))*s;
+    const tau=Math.max(0,t-8);
+    cvP.beginPath();
+    for(let i=0;i<=nb;i+=2){const r=-R+i/nb*2*R; const y=topY(r,tau); i===0?cvP.moveTo(X(r),y):cvP.lineTo(X(r),y)}
+    for(let i=nb;i>=0;i-=2){const r=-R+i/nb*2*R; cvP.lineTo(X(r),topY(r,t))}
+    cvP.closePath(); cvP.fillStyle='rgba(245,158,11,0.20)'; cvP.fill();
+    const dashed=(tt,col)=>{cvP.beginPath();cvP.strokeStyle=col;cvP.setLineDash([6,4]);cvP.lineWidth=1.5;
+      for(let i=0;i<=nb;i+=2){const r=-R+i/nb*2*R; const y=topY(r,tt); i===0?cvP.moveTo(X(r),y):cvP.lineTo(X(r),y)}
+      cvP.stroke();cvP.setLineDash([])};
+    [[5,'rgba(245,158,11,0.45)'],[10,'rgba(245,158,11,0.30)'],[20,'rgba(245,158,11,0.18)']].forEach(([lag,col])=>{if(t-lag>0)dashed(t-lag,col)});
+    dashed(0,'rgba(226,232,240,0.55)');
+  }
+  const rs=rHitAt(t), hitP=rs<=R;
+  if(hitP){
+    cvP.strokeStyle='#e11d48';cvP.setLineDash([5,4]);cvP.beginPath();cvP.moveTo(X(rs),20);cvP.lineTo(X(rs),yBase);cvP.stroke();cvP.setLineDash([]);
+    cvP.fillStyle='#e11d48';cvP.beginPath();cvP.arc(X(rs),yBase-hOx(rs,t)*s-hB(rs,t)*s-hW(rs,t)*s,5,0,7);cvP.fill();
+    cvP.fillStyle='#fca5a5';cvP.textAlign='left';cvP.fillText('激光采样 r='+rs.toFixed(0)+' mm',X(rs)+8,32);
+  }else{
+    cvP.fillStyle='#fca5a5';cvP.textAlign='left';cvP.fillText('激光未命中（Window 转出 Wafer 下方）',40,32);
+  }
+  cvP.fillStyle='#f59e0b';cvP.fillRect(40,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('钨 W',62,23);
+  cvP.fillStyle='#a78bfa';cvP.fillRect(110,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('阻挡层',132,23);
+  cvP.fillStyle='#22d3ee';cvP.fillRect(190,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('oxide',212,23);
+  $('profileRead').innerHTML=`t=<b>${t.toFixed(1)} s</b>　中心剩余 W <b>${hW(0,t).toFixed(0)} nm</b>（RR ${RR(0).toFixed(0)} nm/min）　中心阻挡层剩余 <b>${hB(0,t).toFixed(0)} nm</b>　边缘剩余 W <b>${hW(R*0.95,t).toFixed(0)} nm</b>（RR ${RR(R*0.95).toFixed(0)} nm/min）　已清面积 <b>${(clearedFrac(t)*100).toFixed(0)}%</b>　真值终点 t<sub>edge</sub>=<b>${trueEdge().toFixed(1)} s</b>`;
+}
+function drawSig(){
+  const W=1000,H=420,mX=46,mY=16,gW=W-mX-14,gH=H-mY-40; cvS.clearRect(0,0,W,H);
+  const X=tt=>mX+tt/TMAX*gW, Y=v=>mY+gH-(v-0.15)/(0.85-0.15)*gH;
+  cvS.strokeStyle='#e2e8f0';cvS.lineWidth=1;cvS.fillStyle='#64748b';cvS.font='11px sans-serif';cvS.textAlign='right';
+  [0.2,0.4,0.6,0.8].forEach(v=>{cvS.beginPath();cvS.moveTo(mX,Y(v));cvS.lineTo(mX+gW,Y(v));cvS.stroke();cvS.fillText(v.toFixed(1),mX-4,Y(v)+4)});
+  cvS.textAlign='center'; for(let tt=0;tt<=180;tt+=30) cvS.fillText(tt,X(tt),H-18);
+  cvS.fillText('时间 t (s)',mX+gW/2,H-4);
+  // 原始采样散点（仅 Window 命中时，10 ms）：下降段散开是不同半径材料不同，不是噪声
+  cvS.fillStyle='rgba(100,116,139,0.55)';
+  for(const s of raw){ if(s.t>t) break; cvS.beginPath();cvS.arc(X(s.t),Y(s.v),1.8,0,7);cvS.fill() }
+  // 每转三条曲线：Early 绿 / Average 红 / Late 蓝
+  const modes=[['early','#059669',1.8],['avg','#e11d48',2.5],['late','#2563eb',1.8]];
+  for(const [m,col,lw] of modes){
+    const a=traces[m]; if(!a) continue;
+    cvS.beginPath();cvS.strokeStyle=col;cvS.lineWidth=lw; let started=false;
+    for(const p of a){ if(p.t>t) break; const px=X(p.t),py=Y(p.v); if(!started){cvS.moveTo(px,py);started=true}else cvS.lineTo(px,py) }
+    cvS.stroke();
+  }
+  if(showFit&&fit&&fit.converged){cvS.beginPath();cvS.strokeStyle='#2563eb';cvS.setLineDash([6,4]);cvS.lineWidth=2;
+    for(let tt=0;tt<=TMAX;tt+=1){const f=0.5*(1+erf((tt-fit.t50)/(fit.w*1.41421356))); const px=X(tt),py=Y(fit.S0+fit.dS*f); tt===0?cvS.moveTo(px,py):cvS.lineTo(px,py)} cvS.stroke();cvS.setLineDash([])}
+  // 矩形窗口（window in/out）：方框 + IN/OUT 边标签 + 实际进/出点 + maxTime 上限线
+  if(winOn){
+    const x0=X(winT0),x1=X(Math.min(winT0+winW,TMAX)),yT=Y(winTop),yB=Y(winTop-winH);
+    const wr=winResult, done=wr&&wr.exit&&t>=wr.exit.t;
+    const col=!wr||!wr.entry?'#64748b':done?(wr.ok?'#059669':'#dc2626'):'#334155';
+    cvS.fillStyle=done?(wr.ok?'rgba(5,150,105,0.10)':'rgba(220,38,38,0.10)'):'rgba(51,65,85,0.08)';
+    cvS.fillRect(x0,yT,x1-x0,yB-yT);
+    cvS.strokeStyle=col;cvS.lineWidth=2;cvS.strokeRect(x0,yT,x1-x0,yB-yT);
+    cvS.fillStyle=col;cvS.font='bold 11px sans-serif';cvS.textAlign='center';
+    const tag=(edge,txt)=>{
+      if(edge==='left') cvS.fillText(txt,x0+15,(yT+yB)/2+4);
+      else if(edge==='right') cvS.fillText(txt,x1-17,(yT+yB)/2+4);
+      else if(edge==='top') cvS.fillText(txt,(x0+x1)/2,yT+15);
+      else cvS.fillText(txt,(x0+x1)/2,yB-6)};
+    tag(winEntry,'IN'); tag(winExit,'OUT');
+    if(wr&&wr.entry&&t>=wr.entry.t){cvS.beginPath();cvS.arc(X(wr.entry.t),Y(wr.entry.v),4,0,7);cvS.fillStyle='#0f172a';cvS.fill()}
+    if(wr&&wr.exit&&t>=wr.exit.t){cvS.beginPath();cvS.arc(X(wr.exit.t),Y(wr.exit.v),4.5,0,7);cvS.fillStyle=wr.ok?'#059669':'#dc2626';cvS.fill()}
+    cvS.strokeStyle='#dc2626';cvS.setLineDash([6,4]);cvS.lineWidth=1.5;
+    cvS.beginPath();cvS.moveTo(X(maxTime),mY);cvS.lineTo(X(maxTime),mY+gH);cvS.stroke();cvS.setLineDash([]);
+    cvS.fillStyle='#dc2626';cvS.textAlign='center';cvS.font='11px sans-serif';
+    cvS.fillText('maxTime',X(maxTime),mY+12);
+  }
+  const te=trueEdge();
+  cvS.strokeStyle='#059669';cvS.setLineDash([4,4]);cvS.beginPath();cvS.moveTo(X(te),mY);cvS.lineTo(X(te),mY+gH);cvS.stroke();cvS.setLineDash([]);
+  if(showFit&&fit&&fit.converged){const p=fit.t50+1.645*fit.w; cvS.strokeStyle='#d97706';cvS.setLineDash([4,4]);cvS.beginPath();cvS.moveTo(X(p),mY);cvS.lineTo(X(p),mY+gH);cvS.stroke();cvS.setLineDash([])}
+  cvS.strokeStyle='#0f172a';cvS.lineWidth=1.5;cvS.beginPath();cvS.moveTo(X(t),mY);cvS.lineTo(X(t),mY+gH);cvS.stroke();
+  cvS.fillStyle='#64748b';cvS.textAlign='left';cvS.font='11px sans-serif';
+  cvS.fillText('灰点=原始采样 trace（仅 Window 命中时，10 ms）　绿=Early　红=Average　蓝=Late',mX,mY+12);
+  cvS.fillStyle='#059669';cvS.fillText('绿虚线=真值 t_edge（最慢半径钨清完）',mX,mY+26);
+  if(showFit&&fit&&fit.converged){cvS.fillStyle='#d97706';cvS.fillText('橙虚线=erf 拟合预测 t̂_edge',mX+230,mY+26)}
+  else if(showFit&&fit){cvS.fillStyle='#dc2626';cvS.fillText('erf 拟合不收敛（见下方说明）',mX+230,mY+26)}
+  const nu=(Math.max(RR_C,RR_E)-Math.min(RR_C,RR_E))/RR_MEAN()*100;
+  const modeName=traceMode==='avg'?'Average':traceMode.charAt(0).toUpperCase()+traceMode.slice(1);
+  const curV=traceAt(traceMode,t);
+  const trigTxt=['early','avg','late'].map(m=>{const g=trigByMode[m]; const nm=m==='avg'?'Average':m.charAt(0).toUpperCase()+m.slice(1);
+    return nm+(g?` ${g.t.toFixed(1)} s`:' —')}).join('　');
+  $('sigRead').innerHTML=`原始采样 <b>${raw.length} 点</b>（180 s 内，命中率约 ${(100*raw.length/18001).toFixed(0)}%）　当前 ${modeName} 曲线值 <b>${isNaN(curV)?'—':curV.toFixed(3)}</b>　已清面积 <b>${(clearedFrac(t)*100).toFixed(0)}%</b>　NU=<b>${nu.toFixed(0)}%</b>`+
+    (showFit?(fit&&fit.converged?`　拟合 t₅₀=<b>${fit.t50.toFixed(1)} s</b>　w=<b>${fit.w.toFixed(1)} s</b>　预测 t̂<sub>edge</sub>=<b>${(fit.t50+1.645*fit.w).toFixed(1)} s</b>`:fit?'　<b>erf 拟合不收敛</b>（w 顶到上限，台阶非单 erf 形）':'　（拟合尚未启动）'):'')+
+    `<br>三模式阈值触发时刻（连续 5 转低于平台基线 0.20；基线取 ${stabT().toFixed(0)}–${(stabT()+15).toFixed(0)} s 平台中位数，触发检测从 ${(stabT()+15).toFixed(0)} s 后开始）：${trigTxt}　真值 t<sub>edge</sub>=<b>${te.toFixed(1)} s</b>`;
+  const badge=$('stateBadge'), st=$('stateText');
+  if(triggered){badge.className='badge '+(triggered.via==='台阶拟合'?'ok':'warn');badge.textContent='终点已触发 · '+triggered.via+'（'+modeName+'）';
+    st.textContent=`触发于 t=${triggered.t.toFixed(1)} s，真值 ${te.toFixed(1)} s，误差 ${(triggered.t-te).toFixed(1)} s。`+
+      (triggered.pred!==null&&triggered.pred!==undefined?` erf 拟合预测终点 ${triggered.pred.toFixed(1)} s。`:' erf 拟合尚未收敛（以阈值触发为准）。')+
+      (triggered.via==='震荡兜底'?` 注意：等震荡出现时 oxide 已被磨掉一部分，过抛时间约 ${(triggered.t-te).toFixed(1)} s。`:'')}
+  else if(t>=stabT()+15){badge.className='badge warn';badge.textContent='下降进行中';
+    const eT=trigByMode.early, lT=trigByMode.late;
+    st.textContent=(eT?`Early 已在 ${eT.t.toFixed(1)} s 跌落（最快半径开始清钨）。`:'最快半径尚未开始清钨。')+
+      (lT?` Late 已在 ${lT.t.toFixed(1)} s 跌落。`:' 最慢半径仍有钨——这就是终点要等的那个点。')+
+      ` 三模式触发间隔反映 NU 大小；阈值触发不假设曲线形状，只看 trace。`+
+      (showFit&&fit&&!fit.converged?` erf 拟合不收敛（当前模式台阶非单 erf 形）。`:'')}
+  else if(t>=stabT()){badge.className='badge';badge.textContent='建立基线';st.textContent=`启动爬坡已过，信号稳定中；算法在 ${stabT().toFixed(0)}–${(stabT()+15).toFixed(0)} s 建立平台基线，终点检测从 ${(stabT()+15).toFixed(0)} s 后开始。`}
+  else{badge.className='badge';badge.textContent='启动爬坡';st.textContent='启动阶段（initiation stage）：钨表面粗糙、大晶粒散射激光，信号从低处爬坡；终点检测尚未开始。'}
+  // 矩形窗口判定读数；窗口是配方的终点判断，成功/失效时徽标以窗口为准
+  if(winOn&&winResult){
+    const wr=winResult, EN={left:'左',right:'右',top:'上',bottom:'下'};
+    const selPair=EN[winEntry]+'进'+EN[winExit]+'出';
+    const wmName=winMode==='avg'?'Average':winMode.charAt(0).toUpperCase()+winMode.slice(1);
+    let msg;
+    if(!wr.entry) msg=`矩形窗口（判定曲线 ${wmName}，设定 ${selPair}）：曲线未进入窗口——框位置不对，或曲线已在框外跌落，拐点无从抓起。`;
+    else if(t<wr.entry.t) msg=`矩形窗口（判定曲线 ${wmName}，设定 ${selPair}）：等待信号进入窗口…`;
+    else if(!wr.exit||t<wr.exit.t) msg=`矩形窗口：信号已${EN[wr.entry.edge]}进（t=${wr.entry.t.toFixed(1)} s），等待出边判定（设定 ${selPair}）…`;
+    else if(wr.ok) msg=`矩形窗口判定成功：${EN[wr.entry.edge]}进${EN[wr.exit.edge]}出，终点调用 t=${wr.exit.t.toFixed(1)} s（真值 ${te.toFixed(1)} s，误差 ${(wr.exit.t-te).toFixed(1)} s）。`;
+    else if(t<maxTime) msg=`矩形窗口判定失败：实际${EN[wr.entry.edge]}进${EN[wr.exit.edge]}出 ≠ 设定 ${selPair}——${wmName} 曲线斜率太缓，拐点没抓到；机台继续磨，磨到 maxTime=${maxTime} s 上限停机。`;
+    else msg=`算法失效：窗口始终没抓到拐点（实际${EN[wr.entry.edge]}进${EN[wr.exit.edge]}出），机台磨到 maxTime=${maxTime} s 上限停机（真值 ${te.toFixed(1)} s，过抛 ${(maxTime-te).toFixed(1)} s）。`;
+    $('winRead').innerHTML=msg;
+    if(wr.ok&&wr.exit&&t>=wr.exit.t){badge.className='badge ok';badge.textContent='窗口判定成功 · '+selPair}
+    else if(!wr.ok&&wr.exit&&t>=maxTime){badge.className='badge bad';badge.textContent='算法失效 · maxTime'}
+  } else $('winRead').innerHTML='';
+  $('algoRead').innerHTML=`真值 t<sub>edge</sub>=<b>${te.toFixed(1)} s</b>（最慢半径钨清完）　中心钨清完 t=<b>${tc(0).toFixed(1)} s</b>　边缘钨清完 t=<b>${tc(R*0.98).toFixed(1)} s</b>　最慢半径阻挡层清完 t=<b>${tcB(R*0.98).toFixed(1)} s</b>（过抛窗口约 <b>${(tcB(R*0.98)-te).toFixed(1)} s</b>）　Early–Late 触发间隔 ≈ <b>${(tc(R*0.98)-tc(0)).toFixed(1)} s</b>（NU 造成的终点不确定带）　当前模式：<b>${modeName}</b>，移动平均 ${maN===1?'不平均':'前 '+maN+' 点（'+(maType==='trailing'?'因果':'前后')+'）'}`;
+}
+function render(){drawProfile();drawSig();if(typeof renderer!=='undefined'&&renderer)updateGL()}
+function loop(ts){
+  if(playing){if(lastTs==null)lastTs=ts; const dtR=Math.min(0.1,(ts-lastTs)/1000); lastTs=ts;
+    t+=dtR*speed; updateAlgo();
+    if(t>=TMAX){t=TMAX;playing=false;$('btnPlay').textContent='▶ 播放'}
+    $('scrub').value=t; $('tVal').textContent=t.toFixed(1)+' s';
+  }
+  // 拖动惯性 + 自动旋转
+  if(!dragging){
+    if(Math.abs(velTheta)>0.0002||Math.abs(velPhi)>0.0002){
+      camTheta+=velTheta; camPhi=Math.max(0.15,Math.min(1.5,camPhi+velPhi));
+      velTheta*=0.94; velPhi*=0.94;
+    }else if(autoRot){camTheta+=0.0016}
+  }
+  render(); requestAnimationFrame(loop);
+}
+// ================= 控件 =================
+function syncRRLabels(){
+  $('rcVal').textContent=RR_C+' nm/min'; $('reVal').textContent=RR_E+' nm/min';
+  document.querySelectorAll('.preset').forEach(b=>b.classList.toggle('on',
+    parseFloat(b.dataset.c)===RR_C&&parseFloat(b.dataset.e)===RR_E));
+}
+$('btnPlay').onclick=()=>{playing=!playing;lastTs=null;$('btnPlay').textContent=playing?'⏸ 暂停':'▶ 播放'};
+$('btnReset').onclick=()=>{t=0;playing=false;$('btnPlay').textContent='▶ 播放';recompute();$('scrub').value=0;$('tVal').textContent='0.0 s'};
+let wasPlaying=false;
+$('scrub').addEventListener('pointerdown',()=>{wasPlaying=playing; if(playing){playing=false;$('btnPlay').textContent='▶ 播放'}});
+$('scrub').addEventListener('change',()=>{if(wasPlaying){playing=true;lastTs=null;$('btnPlay').textContent='⏸ 暂停'}});
+$('scrub').oninput=e=>seekTo(parseFloat(e.target.value));
+$('speed').onchange=e=>speed=parseFloat(e.target.value);
+$('noise').onchange=e=>{noiseOn=e.target.checked;recompute()};
+$('showFit').onchange=e=>{showFit=e.target.checked};
+$('showGhost').onchange=e=>{showGhost=e.target.checked};
+$('grain').onchange=e=>{GRAIN=parseInt(e.target.value);t=0;recompute()};
+$('winOn').onchange=e=>{winOn=e.target.checked;judgeWindow()};
+$('winMode').onchange=e=>{winMode=e.target.value;judgeWindow()};
+$('winEntry').onchange=e=>{winEntry=e.target.value;judgeWindow()};
+$('winExit').onchange=e=>{winExit=e.target.value;judgeWindow()};
+const winSlider=(id,valId,fmt,set)=>{$(id).oninput=e=>{const v=parseFloat(e.target.value);set(v);$(valId).textContent=fmt(v);judgeWindow()}};
+winSlider('winT0','winT0Val',v=>v.toFixed(0)+' s',v=>winT0=v);
+winSlider('winW','winWVal',v=>v.toFixed(0)+' s',v=>winW=v);
+winSlider('winTop','winTopVal',v=>v.toFixed(2),v=>winTop=v);
+winSlider('winH','winHVal',v=>v.toFixed(2),v=>winH=v);
+winSlider('maxT','maxTVal',v=>v.toFixed(0)+' s',v=>maxTime=v);
+$('traceMode').onchange=e=>{traceMode=e.target.value;fit=null;triggered=null;trigByMode={}};
+$('maN').onchange=e=>{maN=parseInt(e.target.value);buildTraces();fit=null;triggered=null;trigByMode={}};
+$('maType').onchange=e=>{maType=e.target.value;buildTraces();fit=null;triggered=null;trigByMode={}};
+function rrChanged(){syncRRLabels();t=0;recompute()}
+$('rc').oninput=e=>{RR_C=parseInt(e.target.value);rrChanged()};
+$('re').oninput=e=>{RR_E=parseInt(e.target.value);rrChanged()};
+$('h0').oninput=e=>{HW0=parseInt(e.target.value);$('h0Val').textContent=HW0+' nm';t=0;recompute()};
+$('hb').oninput=e=>{HB0=parseInt(e.target.value);$('hbVal').textContent=HB0+' nm';t=0;recompute()};
+$('rb').oninput=e=>{RB=parseFloat(e.target.value);$('rbVal').textContent=RB.toFixed(2);t=0;recompute()};
+$('sel').oninput=e=>{const v=parseFloat(e.target.value);SEL=Math.max(2,Math.round(2*Math.pow(100,v/100)));
+  $('selVal').textContent=SEL+' : 1'; t=0;recompute()};
+document.querySelectorAll('.preset').forEach(b=>b.onclick=()=>{
+  RR_C=parseFloat(b.dataset.c); RR_E=parseFloat(b.dataset.e);
+  $('rc').value=RR_C; $('re').value=RR_E; rrChanged();
+});
+document.querySelectorAll('.nodes button').forEach(b=>b.onclick=()=>seekTo(markTime(b.dataset.seek)));
+document.querySelectorAll('.view').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.view').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+  const v=b.dataset.v;
+  if(v==='iso'){camTheta=-0.65;camPhi=1.08;camDist=13}
+  if(v==='side'){camTheta=0;camPhi=1.45;camDist=14}
+  if(v==='top'){camTheta=-0.65;camPhi=0.18;camDist=15}
+  if(v==='low'){camTheta=-0.9;camPhi=1.35;camDist=10}
+});
+$('cvSig').addEventListener('click',e=>{const r=e.target.getBoundingClientRect();
+  const frac=(e.clientX-r.left-46)/(r.width-60); seekTo(frac*TMAX)});
+$('btnCsv').onclick=()=>{
+  let csv='time_s,radius_mm,raw_intensity\n';
+  for(const s of raw) csv+=`${s.t.toFixed(2)},${s.r.toFixed(1)},${s.v.toFixed(4)}\n`;
+  csv+='\nrev_time_s,avg,early,late\n';
+  const n=traces.avg.length;
+  for(let i=0;i<n;i++) csv+=`${traces.avg[i].t.toFixed(2)},${traces.avg[i].v.toFixed(4)},${traces.early[i].v.toFixed(4)},${traces.late[i].v.toFixed(4)}\n`;
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download=`cmp_endpoint_raw_RRc${RR_C}_RRe${RR_E}_Sel${SEL}.csv`; a.click();
+};
+function setClip(on){
+  cutawayOn=on;
+  const mats=[carrierMesh.material,siMesh.material,oxMesh.material,bMesh.material,wMesh.material];
+  mats.forEach(m=>{m.clippingPlanes=on?[clipPlane]:null;m.needsUpdate=true});
+}
+$('opCarrier').oninput=e=>carrierMesh.material.opacity=parseFloat(e.target.value);
+$('opSi').oninput=e=>siMesh.material.opacity=parseFloat(e.target.value);
+$('opOx').oninput=e=>oxMesh.material.opacity=parseFloat(e.target.value);
+$('opW').oninput=e=>wMesh.material.opacity=parseFloat(e.target.value);
+$('opB').oninput=e=>bMesh.material.opacity=parseFloat(e.target.value);
+$('opPad').oninput=e=>{padMesh.material.opacity=parseFloat(e.target.value);padTopMesh.material.opacity=parseFloat(e.target.value)};
+$('explode').oninput=e=>{explodeV=parseInt(e.target.value)/100;$('exVal').textContent=e.target.value+'%'};
+$('cutaway').onchange=e=>setClip(e.target.checked);
+$('autorot').onchange=e=>autoRot=e.target.checked;
+$('btnViewReset').onclick=()=>{camTheta=-0.65;camPhi=1.08;camDist=13;velTheta=0;velPhi=0};
+window.addEventListener('resize',resizeGL);
+try{ initGL(); }catch(err){ document.getElementById('glNote').textContent='3D 加载失败（需联网加载 three.js CDN）：'+err.message; }
+initMarks(); syncRRLabels(); recompute(); requestAnimationFrame(loop);
+</script>
+</body></html>

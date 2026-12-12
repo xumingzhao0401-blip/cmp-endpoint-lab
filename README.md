@@ -1,2 +1,93 @@
-# cmp-endpoint-lab
-钨 CMP endpoint 异常信号模拟与算法：大 NU 下平均信号斜率变缓、矩形窗口抓不到拐点磨到 maxTime 的失效复现与检测方法 | Abnormal tungsten CMP endpoint signals: NU-smeared transitions, rectangular-window failure, and detection algorithms
+# CMP Endpoint Lab — abnormal tungsten endpoint signals
+
+Paper-oriented project: why the optical endpoint of tungsten CMP loses its
+knee when centre–edge removal-rate non-uniformity (NU) smears the transition,
+and what algorithm still catches it. Built from an audit of the old repo
+[`CMP-Kinematics-Simulation-System`](https://github.com/xumingzhao0401-blip/CMP-Kinematics-Simulation-System),
+whose EPD module simulated **where** the laser samples, not **what** it sees
+(no reflectance, no thickness, no signal anywhere in the code). The signal
+layer here is new; the geometry layer is ported from the old repo.
+
+## The failure mode
+
+The recipe judges the endpoint on the per-revolution **Average** trace with a
+rectangular window (fixed logic window: enter through one edge, exit through
+another — e.g. left-in / bottom-out counts as the knee). When centre–edge NU
+is large, different radii clear at very different times, the raw scatter in the
+falling region spreads into a waterfall, and the Average curve's slope becomes
+so gradual that it can only exit the window through the **right** edge (flat
+pass-through). The endpoint call never fires and the tool polishes to the
+recipe's **maxTime** limit.
+
+Reproduced in the interactive visualization (default window: left edge 55 s,
+width 30 s, bottom 0.34, left-in/bottom-out, selectivity Sel = 50):
+
+| Case (centre/edge RR, nm/min) | Average trace | Window verdict |
+|---|---|---|
+| Uniform 400/400 | sharp fall | left-in/bottom-out at 82.9 s ✓ |
+| Centre-fast 500/300 | smeared fall | left-in/**right-out** (v = 0.36 at exit) ✗ → maxTime |
+| Edge-extreme 550/220 | smeared fall | left-in/**right-out** (v = 0.40) ✗ → maxTime |
+| Edge-fast 300/500 | smeared fall | left-in/**right-out** (v = 0.50) ✗ → maxTime |
+
+Widening the window to 40 s rescues the centre-fast case (bottom-out at
+89.7 s): window width must match the NU-broadened transition width. The
+window bottom also cannot sit at the oxide level (~0.28) — the Ti/TiN barrier
+plateau (~0.50) splits the fall into two stages and even the uniform case
+cannot fall through within 30 s.
+
+## What's in here
+
+| Path | What it is |
+|---|---|
+| `visualization/cmp-endpoint-visual.html` | Interactive single-file simulation: 3D tool view (wafer face-down on the pad, laser through the pad window), cross-section film profile with history ghosts, raw scatter trace + per-revolution Average/Early/Late curves, rectangular-window judgment, video-style scrubbing. Open in a browser (Three.js from CDN; 2D views work offline). |
+| `visualization/算法说明.md` | Model and algorithm notes for the visualization (Chinese): film stack, initiation-stage climb, sampling pipeline, detection, window judgment, verification numbers. |
+| `sim/geometry.js` | Ported sweep geometry from the old repo (window at pad radius 190 mm, wafer centre sweep), pure functions. |
+| `sim/signal.js` | Hybrid two-stage signal model: W step smeared by NU, then (low selectivity only) an oxide interference tail. |
+| `benchmark/smoke.js` | 13 sanity checks (`node benchmark/smoke.js`, no dependencies). |
+| `docs/physics.md` | Equations, parameter table, falsifiable predictions. |
+| `docs/project-notes.md` | Project record: old-repo audit, model decisions, version-by-version verification (Chinese). |
+| `docs/window-method-report.md` | Literature/patent research on the rectangular endpoint-window method: Luxtron sliding slope window (US6780086B2) vs Applied fixed logic window (US20230415302), parameters, vendors, what remains unverified. |
+
+## Model essentials (settled)
+
+- Process: tungsten CMP; laser **670 nm red** (ISRM-style, through the pad
+  window). Sampling only while the window is under the wafer (10 ms hits,
+  ~26% duty cycle — samples arrive in per-revolution clusters with gaps).
+- Film stack: W (reflectance 0.72) → Ti/TiN barrier (0.50, ~30 nm) → oxide
+  (~0.28 + interference). Non-uniform clearance makes the falling scatter a
+  continuous waterfall, not two clusters (cf. Cui et al., *ECS J. Solid State
+  Sci. Technol.* 6(9) P633, 2017).
+- Initiation stage: rough W grains scatter the laser, so the trace climbs
+  before it plateaus (Xu et al., *ECS J. Solid State Sci. Technol.* 5(6) P361,
+  2016). Baseline is taken on the plateau, after the climb.
+- Selectivity `Sel = RR_W / RR_ox` and NU are first-level parameters. Default
+  Sel = 50 (W slurry barely touches oxide, flat tail); low Sel is the
+  exception that produces interference fringes.
+- Per-revolution aggregation: **Average** (mean), **Early** (minimum — fastest
+  radius), **Late** (maximum — slowest radius), then a causal 5/10-point
+  moving average, as on the tool.
+- Ground truth `t_edge` = clearance time of the slowest radius. The
+  algorithm's job is to predict `t_edge`, not to fit the midpoint t50 —
+  stopping at t50 leaves the slow radius still covered in W.
+
+## Roadmap
+
+- `benchmark/montecarlo.js` — miss-rate vs NU (the paper's main figure),
+  sweeping NU, SNR and drift; compare fixed window, sliding slope window,
+  threshold-on-Late, and clearance-fraction fitting.
+- Hand-drawn curve entry (sketch → physical parameters, with reachability
+  checks).
+- Literature trace digitization for external validation.
+- Sliding slope window (Luxtron-style) in the visualization, side by side
+  with the fixed logic window.
+
+## Run
+
+```
+node benchmark/smoke.js   # 13 checks, ~0.2 s, no dependencies
+# visualization: open visualization/cmp-endpoint-visual.html in a browser
+```
+
+## License
+
+MIT
