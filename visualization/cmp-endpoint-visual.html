@@ -252,7 +252,7 @@ const tc=r=>tcW(r);
 const tcB=r=>tcW(r)+HB0/(RR(r)*RBR)*60; // 阻挡层清完（oxide 露出）
 const hW=(r,tt)=>Math.max(0,HW0-RR(r)/60*tt);
 const hB=(r,tt)=>{const w=tcW(r); if(tt<=w) return HB0; return Math.max(0,HB0-RR(r)*RBR/60*(tt-w))};
-const hOx=(r,tt)=>{const c=tcB(r); if(tt<=c) return 1000; return Math.max(0,1000-(RR_MEAN()/SEL)/60*(tt-c))};
+const hOx=(r,tt)=>{const c=tcB(r); if(tt<=c) return 1000; return Math.max(0,1000-(RR(r)/SEL)/60*(tt-c))}; // oxide 按局部速率 RR(r)/Sel 减薄（与 sim 内核统一）
 // 光学信号：钨 0.72 -> 阻挡层 RB(0.50) -> oxide 干涉值，连续渐变（瀑布式下降）。
 // 钨减薄到 50 nm 以下开始透光（趋肤深度约 19 nm），向阻挡层值下滑；阻挡层减薄时向 oxide 值下滑。
 // 阻挡层机制：Cui 等，ECS J. Solid State Sci. Technol. 6(9) P633 (2017)，DOI 10.1149/2.0261709jss。
@@ -261,7 +261,7 @@ function Ropt(r,tt){
   let v;
   if(hw>=50) v=0.72;
   else if(hw>0) v=RB+(0.72-RB)*(hw/50);
-  else{const hb=hB(r,tt), ro=0.42+0.22*Math.cos(4*Math.PI*1.46*hOx(r,tt)/670);
+  else{const hb=hB(r,tt), ro=0.42+0.22*Math.cos(4*Math.PI*1.456*hOx(r,tt)/670);
     v=ro+(RB-ro)*(hb/HB0);}
   // 启动爬坡：钨表面粗糙、大晶粒散射激光，镜面反射率被压低；随磨掉量增加表面被平整化，散射减弱，反射率爬升到平台值。只影响钨还在的区域。
   if(hw>0){const f=scatterF(r,tt); v*=1+(f-1)*(hw>=50?1:hw/50);}

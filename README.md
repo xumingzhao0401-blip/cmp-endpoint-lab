@@ -24,13 +24,13 @@ width 30 s, bottom 0.34, left-in/bottom-out, selectivity Sel = 50):
 
 | Case (centre/edge RR, nm/min) | Average trace | Window verdict |
 |---|---|---|
-| Uniform 400/400 | sharp fall | left-in/bottom-out at 82.9 s ✓ |
-| Centre-fast 500/300 | smeared fall | left-in/**right-out** (v = 0.36 at exit) ✗ → maxTime |
-| Edge-extreme 550/220 | smeared fall | left-in/**right-out** (v = 0.40) ✗ → maxTime |
-| Edge-fast 300/500 | smeared fall | left-in/**right-out** (v = 0.50) ✗ → maxTime |
+| Uniform 400/400 | sharp fall | left-in/bottom-out at 83.3 s ✓ |
+| Centre-fast 500/300 | smeared fall | left-in/**right-out** (v = 0.37 at exit) ✗ → maxTime |
+| Edge-extreme 550/220 | smeared fall | left-in/**right-out** (v = 0.41) ✗ → maxTime |
+| Edge-fast 300/500 | smeared fall | left-in/**right-out** (v = 0.51) ✗ → maxTime |
 
 Widening the window to 40 s rescues the centre-fast case (bottom-out at
-89.7 s): window width must match the NU-broadened transition width. The
+91.7 s): window width must match the NU-broadened transition width. The
 window bottom also cannot sit at the oxide level (~0.28) — the Ti/TiN barrier
 plateau (~0.50) splits the fall into two stages and even the uniform case
 cannot fall through within 30 s.
@@ -42,8 +42,9 @@ cannot fall through within 30 s.
 | `visualization/cmp-endpoint-visual.html` | Interactive single-file simulation: 3D tool view (wafer face-down on the pad, laser through the pad window), cross-section film profile with history ghosts, raw scatter trace + per-revolution Average/Early/Late curves, rectangular-window judgment, video-style scrubbing. Open in a browser (Three.js from CDN; 2D views work offline). |
 | `visualization/算法说明.md` | Model and algorithm notes for the visualization (Chinese): film stack, initiation-stage climb, sampling pipeline, detection, window judgment, verification numbers. |
 | `sim/geometry.js` | Ported sweep geometry from the old repo (window at pad radius 190 mm, wafer centre sweep), pure functions. |
-| `sim/signal.js` | Hybrid two-stage signal model: W step smeared by NU, then (low selectivity only) an oxide interference tail. |
-| `benchmark/smoke.js` | 13 sanity checks (`node benchmark/smoke.js`, no dependencies). |
+| `sim/signal.js` | Unified four-stage signal kernel (initiation climb → W plateau → Ti/TiN barrier → oxide interference), identical physics to the visualization; `model:'two-stage'` keeps the old hard-jump model as an ablation baseline. |
+| `sim/window.js` | Per-revolution Average/Early/Late aggregation + fixed logic-window judgment, ported from the visualization. |
+| `benchmark/smoke.js` | 18 sanity/regression checks (`node benchmark/smoke.js`, no dependencies), including the window-miss reproduction and the two-stage ablation contrast. |
 | `docs/physics.md` | Equations, parameter table, falsifiable predictions. |
 | `docs/project-notes.md` | Project record: old-repo audit, model decisions, version-by-version verification (Chinese). |
 | `docs/window-method-report.md` | Literature/patent research on the rectangular endpoint-window method: Luxtron sliding slope window (US6780086B2) vs Applied fixed logic window (US20230415302), parameters, vendors, what remains unverified. |
@@ -69,6 +70,10 @@ cannot fall through within 30 s.
 - Ground truth `t_edge` = clearance time of the slowest radius. The
   algorithm's job is to predict `t_edge`, not to fit the midpoint t50 —
   stopping at t50 leaves the slow radius still covered in W.
+- Scope: blanket (unpatterned) wafer, fixed-pressure recipe, global
+  Average-trace window — no RTPC radial closed-loop control. Pattern
+  density, dishing/erosion and zone-pressure feedback are out of scope
+  (see `docs/physics.md`).
 
 ## Roadmap
 
@@ -84,7 +89,7 @@ cannot fall through within 30 s.
 ## Run
 
 ```
-node benchmark/smoke.js   # 13 checks, ~0.2 s, no dependencies
+node benchmark/smoke.js   # 18 checks, ~0.5 s, no dependencies
 # visualization: open visualization/cmp-endpoint-visual.html in a browser
 ```
 

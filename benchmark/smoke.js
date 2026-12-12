@@ -1,67 +1,100 @@
-// smoke.js — sanity checks for geometry.js + signal.js. Run: node benchmark/smoke.js
-// No dependencies. Exits non-zero on any failed check.
+// smoke.js — sanity + regression checks for the unified kernel.
+// Run: node benchmark/smoke.js  (no dependencies; exits non-zero on failure)
+// The window checks pin the project's core claim: with the default recipe
+// window (left-in/bottom-out on the Average trace), uniform removal fires
+// the endpoint, large centre–edge NU makes the Average curve exit right
+// (miss → maxTime), and the two-stage ablation model cannot reproduce the
+// miss — the barrier plateau is what makes the fall too gradual.
 'use strict';
 const { generateEpdData } = require('../sim/geometry');
-const { simulate, FRINGE_NM } = require('../sim/signal');
+const { simulate } = require('../sim/signal');
+const { aggregateTraces, judgeWindow, DEFAULT_BOX } = require('../sim/window');
 
 let fail = 0;
 function check(name, cond, detail = '') {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
   if (!cond) fail++;
 }
+function verdict(opts, box = DEFAULT_BOX, mode = 'avg') {
+  const s = simulate({ noiseSigma: 0, ...opts });
+  const tr = aggregateTraces(s.rows, { revPeriod: s.revPeriod, duration: s.params.duration });
+  return { s, w: judgeWindow(tr[mode], box, s.params.duration) };
+}
 
-// 1. Geometry: 120 s at 10 ms → 12,001 samples. Hit rate is LOW by design:
-//    the laser window sits at R=190 mm while the wafer (R=150 mm) sweeps
-//    160–220 mm off-centre, so the window only crosses the wafer part of each
-//    revolution — this is the old repo's real behaviour, faithfully ported
-//    (misses are r=null rows, exactly as generateEpdData() emitted them).
-const g = generateEpdData({ duration: 120, dt: 0.01 });
+// 1. Geometry (visualization kinematics: 93 rpm, sine sweep): the window
+//    only crosses the wafer part of each revolution — ~26% hit rate,
+//    per-revolution clusters, exactly as on the tool.
+const g = generateEpdData({ duration: 180, dt: 0.01, platenRpm: 93, waferProfile: 'sine' });
 const hits = g.data.filter(d => d.r !== null).length;
-const hitRadiiOk = g.data.every(d => d.r === null || (d.r >= 0 && d.r <= 150));
-check('geometry sample count', g.data.length === 12001, `${g.data.length} samples`);
-check('geometry hit rate ≈ 26% (window mostly off-wafer)', hits > 2000 && hits < 4000, `${hits} hits`);
-check('all hit radii within wafer', hitRadiiOk);
+check('geometry sample count', g.data.length === 18001, `${g.data.length} samples`);
+check('geometry hit rate ≈ 26% (window mostly off-wafer)',
+  hits > 4000 && hits < 5200, `${hits} hits (${(100 * hits / g.data.length).toFixed(1)}%)`);
+check('all hit radii within wafer',
+  g.data.every(d => d.r === null || (d.r >= 0 && d.r <= 150)));
 
-// 2. NU = 0 → centre and edge clear together.
-const s0 = simulate({ NU: 0, duration: 120, noiseSigma: 0 });
-check('NU=0: t_edge == t_center',
-  Math.abs(s0.truth.t_edge - s0.truth.t_center) < 1e-9,
-  `t_edge=${s0.truth.t_edge.toFixed(2)} s`);
+// 2. Uniform removal: sharp fall, window catches the knee.
+const uni = verdict({ rrCenter: 400, rrEdge: 400 });
+check('uniform: t_edge = 75.0 s', Math.abs(uni.s.truth.t_edge - 75) < 0.1,
+  `t_edge=${uni.s.truth.t_edge.toFixed(1)} s`);
+check('uniform Average: left-in/bottom-out (endpoint fires)',
+  uni.w.ok && uni.w.exit.edge === 'bottom',
+  `exit ${uni.w.exit.edge}@${uni.w.exit.t.toFixed(1)} s`);
 
-// 3. Defaults (NU=0.30, RR_W=250 nm/min, h0=500 nm):
-//    t_center = 500/(250·1.15/60) ≈ 104.3 s; t_edge = 500/(250·0.85/60) ≈ 141.2 s.
-//    (Duration 120 s therefore ends mid-transition — expected: the smeared step
-//    is wider than a single polish; raise duration to 180 s to see the tail.)
-const s = simulate({ duration: 180, noiseSigma: 0 });
-check('t_center ≈ 104.3 s', Math.abs(s.truth.t_center - 104.35) < 0.5,
-  `t_center=${s.truth.t_center.toFixed(1)} s`);
-check('t_edge ≈ 141.2 s (slowest radius)', Math.abs(s.truth.t_edge - 141.18) < 0.5,
-  `t_edge=${s.truth.t_edge.toFixed(1)} s`);
-check('transition width t_edge − t_center ≈ 37 s (the smeared step)',
-  s.truth.t_edge - s.truth.t_center > 30, `${(s.truth.t_edge - s.truth.t_center).toFixed(1)} s`);
+// 3. Centre-fast (default): smeared fall, Average exits right — the miss.
+const cf = verdict({});
+check('centre-fast: t_edge = 100.0 s (edge slowest)',
+  Math.abs(cf.s.truth.t_edge - 100) < 0.1, `t_edge=${cf.s.truth.t_edge.toFixed(1)} s`);
+check('centre-fast Average: left-in/RIGHT-out (miss → maxTime)',
+  !cf.w.ok && cf.w.entry.edge === 'left' && cf.w.exit.edge === 'right',
+  `exit right@${cf.w.exit.t.toFixed(1)} s v=${cf.w.exit.v.toFixed(2)} (box bottom 0.34)`);
 
-// 4. Fringe period: Sel=2 → RR_ox=125 nm/min → 243.7/125·60 ≈ 117 s (visible);
-//    Sel=50 (default) → RR_ox=5 → ≈ 2924 s (tail looks flat — the Sel≥100
-//    flat-tail prediction in the audit, §五·六).
-const sLow = simulate({ Sel: 2, duration: 180, noiseSigma: 0 });
-check('Sel=2 fringe period ≈ 117 s', Math.abs(sLow.truth.fringePeriod_s - 117) < 2,
-  `${sLow.truth.fringePeriod_s.toFixed(0)} s`);
-check('default Sel=50 fringe period ≈ 2924 s (no visible fringe)',
-  Math.abs(s.truth.fringePeriod_s - 2924) < 5, `${s.truth.fringePeriod_s.toFixed(0)} s`);
+// 4. Edge-fast: slowest radius is the centre — truthTEdge must not return
+//    the edge (fastest) time. Window still misses on Average.
+const ef = verdict({ rrCenter: 300, rrEdge: 500 });
+check('edge-fast: t_edge = 100.0 s (centre slowest, NU<0)',
+  Math.abs(ef.s.truth.t_edge - 100) < 0.1 && ef.s.truth.NU < 0,
+  `t_edge=${ef.s.truth.t_edge.toFixed(1)} s NU=${ef.s.truth.NU.toFixed(2)}`);
+check('edge-fast Average: right-out miss', !ef.w.ok && ef.w.exit.edge === 'right',
+  `exit right v=${ef.w.exit.v.toFixed(2)}`);
 
-// 5. Step survives smearing: early signal ≈ R_W = 0.60; late signal sits inside
-//    the interference band [R̄−A, R̄+A] = [0.20, 0.50] (its exact level depends
-//    on the oxide phase at h_ox0 — only the fringe *period* is robust, and
-//    check 4 already pins that).
-const early = s.rows.filter(r => r.intensity !== null && r.t < 60);
-const late = s.rows.filter(r => r.intensity !== null && r.t > 160);
+// 5. Other judged curves / wider box rescue the same centre-fast polish.
+const early = verdict({}, DEFAULT_BOX, 'early');
+check('centre-fast Early: bottom-out (fires, but far before t_edge)',
+  early.w.ok && early.w.exit.t < cf.s.truth.t_edge - 25,
+  `exit bottom@${early.w.exit.t.toFixed(1)} s vs t_edge 100 s`);
+const late = verdict({}, { ...DEFAULT_BOX, t0: 85 }, 'late');
+check('centre-fast Late, box moved later: bottom-out',
+  late.w.ok && late.w.exit.edge === 'bottom',
+  `exit bottom@${late.w.exit.t.toFixed(1)} s`);
+const wide = verdict({}, { ...DEFAULT_BOX, width: 40 });
+check('centre-fast Average, box widened to 40 s: bottom-out',
+  wide.w.ok && wide.w.exit.edge === 'bottom',
+  `exit bottom@${wide.w.exit.t.toFixed(1)} s`);
+
+// 6. Ablation: the two-stage model (no barrier plateau) does NOT reproduce
+//    the miss — evidence the barrier stage is load-bearing.
+const abl = verdict({ model: 'two-stage' });
+check('two-stage ablation centre-fast: bottom-out (miss NOT reproduced)',
+  abl.w.ok && abl.w.exit.edge === 'bottom',
+  `exit bottom@${abl.w.exit.t.toFixed(1)} s`);
+
+// 7. Initiation climb: early signal well below the plateau.
+const s = simulate({ noiseSigma: 0 });
 const mean = a => a.reduce((x, r) => x + r.intensity, 0) / a.length;
-check('early signal ≈ R_W = 0.60', Math.abs(mean(early) - 0.60) < 0.01,
-  `early=${mean(early).toFixed(3)}`);
-check('late signal inside interference band [0.20, 0.50]',
-  mean(late) >= 0.20 && mean(late) <= 0.50, `late=${mean(late).toFixed(3)}`);
+const climb = mean(s.rows.filter(r => r.intensity !== null && r.t < 3));
+const plateau = mean(s.rows.filter(r => r.intensity !== null && r.t > 38 && r.t < 45));
+check('initiation climb: early signal < plateau − 0.1',
+  climb < plateau - 0.1, `early=${climb.toFixed(3)} plateau=${plateau.toFixed(3)}`);
 
-// 6. dt switch: 20 ms halves the sample count; 5 ms doubles it.
+// 8. Fringe period (n = 1.456, 230.1 nm/fringe): Sel=50 → flat tail;
+//    Sel=2 → visible fringes.
+check('Sel=50 fringe period ≈ 1726 s (flat tail)',
+  Math.abs(s.truth.fringePeriod_s - 1726) < 10, `${s.truth.fringePeriod_s.toFixed(0)} s`);
+const sLow = simulate({ Sel: 2, noiseSigma: 0 });
+check('Sel=2 fringe period ≈ 69 s (visible)',
+  Math.abs(sLow.truth.fringePeriod_s - 69) < 2, `${sLow.truth.fringePeriod_s.toFixed(1)} s`);
+
+// 9. dt switch: 20 ms halves the sample count; 5 ms doubles it.
 check('dt=20 ms → 6001 samples', generateEpdData({ duration: 120, dt: 0.02 }).data.length === 6001);
 check('dt=5 ms → 24001 samples', generateEpdData({ duration: 120, dt: 0.005 }).data.length === 24001);
 
