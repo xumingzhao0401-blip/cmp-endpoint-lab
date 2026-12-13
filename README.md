@@ -35,6 +35,18 @@ window bottom also cannot sit at the oxide level (~0.28) — the Ti/TiN barrier
 plateau (~0.50) splits the fall into two stages and even the uniform case
 cannot fall through within 30 s.
 
+Monte Carlo (`benchmark/montecarlo.js`, `docs/montecarlo-results.md`) maps
+this properly: at the default 30 s width detection collapses at a sharp
+cliff, NU ≈ 0.27 (100% at 0.26, 45% at 0.27, 0% at 0.28; only 4 of 406
+NU × width cells are intermediate — the miss is deterministic, not a
+gradient), and the cliff moves to larger NU as the box widens (≥ 0.80 at
+60 s). The Luxtron-style sliding slope window (step-scaled half-height)
+detects at 100% up to NU = 0.75 — it keys on the initial fall slope, which
+NU barely degrades — but its endpoint times increasingly early (−53 s vs
+t_edge at NU = 0.8), because validation tracks the fast radii. Detection
+and timing rank the methods in opposite orders; both are reported against
+t_edge throughout.
+
 ## What's in here
 
 | Path | What it is |
@@ -44,7 +56,10 @@ cannot fall through within 30 s.
 | `sim/geometry.js` | Ported sweep geometry from the old repo (window at pad radius 190 mm, wafer centre sweep), pure functions. |
 | `sim/signal.js` | Unified four-stage signal kernel (initiation climb → W plateau → Ti/TiN barrier → oxide interference), identical physics to the visualization; `model:'two-stage'` keeps the old hard-jump model as an ablation baseline. |
 | `sim/window.js` | Per-revolution Average/Early/Late aggregation + fixed logic-window judgment, ported from the visualization. |
+| `sim/slope-window.js` | Sliding slope window (Luxtron OptiView style, US6780086B2): chained rectangle, Up/Down/Side exit classification, 3-window validation. Header documents the amplitude-scaling ambiguity and the endpoint definition. |
 | `benchmark/smoke.js` | 18 sanity/regression checks (`node benchmark/smoke.js`, no dependencies), including the window-miss reproduction and the two-stage ablation contrast. |
+| `benchmark/montecarlo.js` | NU × box-width detection-rate heatmap + sliding-slope-window comparison (`node benchmark/montecarlo.js`, ~10 s); writes `montecarlo-data.json`, `montecarlo-*.csv`, `montecarlo-figures.html` (self-contained SVG). |
+| `docs/montecarlo-results.md` | Monte Carlo results: cliff-vs-width map, slope-window detection/timing asymmetry, graded conclusions, caveats. |
 | `docs/physics.md` | Equations, parameter table, falsifiable predictions. |
 | `docs/project-notes.md` | Project record: old-repo audit, model decisions, version-by-version verification (Chinese). |
 | `docs/window-method-report.md` | Literature/patent research on the rectangular endpoint-window method: Luxtron sliding slope window (US6780086B2) vs Applied fixed logic window (US20230415302), parameters, vendors, what remains unverified. |
@@ -77,9 +92,13 @@ cannot fall through within 30 s.
 
 ## Roadmap
 
-- `benchmark/montecarlo.js` — miss-rate vs NU (the paper's main figure),
-  sweeping NU, SNR and drift; compare fixed window, sliding slope window,
-  threshold-on-Late, and clearance-fraction fitting.
+- Radial-partition judgment (per-radius clearance estimate vs global
+  Average window) and a hybrid arm/fire criterion (slope validation arms,
+  tail-sensitive criterion fires) — the two candidates the Monte Carlo
+  timing asymmetry points to.
+- Monte Carlo axes not yet swept: midpoint RR, SNR/noise structure
+  (per-revolution clustered), drift; threshold-on-Late with per-case box
+  placement; clearance-fraction fitting.
 - Hand-drawn curve entry (sketch → physical parameters, with reachability
   checks).
 - Literature trace digitization for external validation.
@@ -89,7 +108,8 @@ cannot fall through within 30 s.
 ## Run
 
 ```
-node benchmark/smoke.js   # 18 checks, ~0.5 s, no dependencies
+node benchmark/smoke.js       # 18 checks, ~0.5 s, no dependencies
+node benchmark/montecarlo.js  # NU × width heatmap + slope comparison, ~10 s
 # visualization: open visualization/cmp-endpoint-visual.html in a browser
 ```
 
