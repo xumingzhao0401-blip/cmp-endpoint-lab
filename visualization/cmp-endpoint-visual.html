@@ -26,6 +26,10 @@
   .read{font-size:13px;line-height:1.9;color:#cbd5e1} .read b{color:#fff}
   .note{font-size:12px;color:#94a3b8;line-height:1.7}
   .nodes button{margin:2px}
+  .togrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:2px 0 8px}
+  .togrow button{padding:5px 10px;font-size:12.5px;opacity:.55}
+  .togrow button.on{opacity:1}
+  .togrow .toglab{font-size:12.5px;color:#94a3b8}
   .chip{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px;border:1px solid rgba(255,255,255,.4)}
   .glwrap{position:relative}
   .glhint{position:absolute;left:10px;top:10px;background:rgba(15,23,42,.75);color:#e2e8f0;font-size:12px;padding:5px 10px;border-radius:999px;pointer-events:none}
@@ -197,6 +201,7 @@
 
 </div><div class="main">
 <div class="card"><h2>光学信号 S(t) — 原始采样散点 + 每转 Average / Early / Late 曲线 + 矩形窗口判定（点曲线可跳转时间）</h2>
+<div class="togrow"><span class="toglab">显示：</span><button id="btnRaw" class="on">原始数据</button><button id="btnWin" class="on">Window 判定框</button><button id="btnEarly" class="on">Early</button><button id="btnAvg" class="on">Average</button><button id="btnLate" class="on">Late</button></div>
 <canvas id="cvSig" width="1000" height="420"></canvas>
 <p class="read" id="sigRead"></p>
 <p class="read" id="winRead"></p></div>
@@ -285,6 +290,7 @@ function rHitAt(tt){
 // 配方在 trace 上放一个固定方框，判定曲线按设定入边进框、按设定出边出框，才算抓到拐点；
 // NU 太大时 Average 曲线下降拉宽、斜率太缓，只能右出（平坦通过），判定失败，机台磨到 maxTime。
 let winOn=true, winMode='avg', winEntry='left', winExit='bottom';
+let showRaw=true; const showCurve={early:true,avg:true,late:true}; // 信号图显示开关
 let winT0=55, winW=30, winTop=0.78, winH=0.44, maxTime=150; // 默认框底 0.34：均匀档能跌穿，大 NU 时 Average 跌不完只能右出
 let winResult=null;
 function judgeWindow(){
@@ -683,12 +689,12 @@ function drawSig(){
   cvS.textAlign='center'; for(let tt=0;tt<=180;tt+=30) cvS.fillText(tt,X(tt),H-18);
   cvS.fillText('时间 t (s)',mX+gW/2,H-4);
   // 原始采样散点（仅 Window 命中时，10 ms）：下降段散开是不同半径材料不同，不是噪声
-  cvS.fillStyle='rgba(100,116,139,0.55)';
-  for(const s of raw){ if(s.t>t) break; cvS.beginPath();cvS.arc(X(s.t),Y(s.v),1.8,0,7);cvS.fill() }
+  if(showRaw){ cvS.fillStyle='rgba(100,116,139,0.55)';
+  for(const s of raw){ if(s.t>t) break; cvS.beginPath();cvS.arc(X(s.t),Y(s.v),1.8,0,7);cvS.fill() } }
   // 每转三条曲线：Early 绿 / Average 红 / Late 蓝
   const modes=[['early','#059669',1.8],['avg','#e11d48',2.5],['late','#2563eb',1.8]];
   for(const [m,col,lw] of modes){
-    const a=traces[m]; if(!a) continue;
+    const a=traces[m]; if(!a||!showCurve[m]) continue;
     cvS.beginPath();cvS.strokeStyle=col;cvS.lineWidth=lw; let started=false;
     for(const p of a){ if(p.t>t) break; const px=X(p.t),py=Y(p.v); if(!started){cvS.moveTo(px,py);started=true}else cvS.lineTo(px,py) }
     cvS.stroke();
@@ -798,7 +804,14 @@ $('noise').onchange=e=>{noiseOn=e.target.checked;recompute()};
 $('showFit').onchange=e=>{showFit=e.target.checked};
 $('showGhost').onchange=e=>{showGhost=e.target.checked};
 $('grain').onchange=e=>{GRAIN=parseInt(e.target.value);t=0;recompute()};
-$('winOn').onchange=e=>{winOn=e.target.checked;judgeWindow()};
+$('winOn').onchange=e=>{winOn=e.target.checked;$('btnWin').classList.toggle('on',winOn);judgeWindow()};
+// 信号图显示开关按钮：亮=显示，暗=隐藏
+const togBtn=(id,get,set)=>{$(id).onclick=()=>{set(!get());$(id).classList.toggle('on',get())}};
+togBtn('btnRaw',()=>showRaw,v=>showRaw=v);
+togBtn('btnEarly',()=>showCurve.early,v=>showCurve.early=v);
+togBtn('btnAvg',()=>showCurve.avg,v=>showCurve.avg=v);
+togBtn('btnLate',()=>showCurve.late,v=>showCurve.late=v);
+togBtn('btnWin',()=>winOn,v=>{winOn=v;$('winOn').checked=v;judgeWindow()});
 $('winMode').onchange=e=>{winMode=e.target.value;judgeWindow()};
 $('winEntry').onchange=e=>{winEntry=e.target.value;judgeWindow()};
 $('winExit').onchange=e=>{winExit=e.target.value;judgeWindow()};
