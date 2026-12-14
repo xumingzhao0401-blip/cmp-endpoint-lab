@@ -206,10 +206,6 @@
 <p class="read" id="sigRead"></p>
 <p class="read" id="winRead"></p></div>
 
-<div class="card"><h2>算法状态</h2>
-<p class="read"><span id="stateText"></span></p>
-<p class="read" id="algoRead"></p>
-<p class="note">完整算法说明见同目录文件 <a href="算法说明.md" style="color:#fbbf24">算法说明.md</a>（模型、检测算法、验证数字、文献与专利出处）。</p></div>
 <div class="card"><h2>截面剖面 — 膜厚 h(r) / 反射率 R(r) + RTPC 式历史曲线保留</h2>
 <div class="togrow"><span class="toglab">剖面量：</span><button id="btnProfH" class="on">膜厚 h(r)</button><button id="btnProfR">反射率 R(r)</button>
 <label style="margin-left:8px"><input type="checkbox" id="showGhost" checked> 保留历史曲线</label>
@@ -231,6 +227,11 @@
 <p class="note">自上而下：抛光头（紫，半透明）→ Si 基底（天蓝，半透明）→ oxide（青，半透明，底面亮度随干涉相位变化）→ 阻挡层（浅紫，随半径变薄）→ 钨（琥珀色，随半径变薄；清完处露出阻挡层，再露出青色 oxide）。
 Pad（灰，半透明圆盘）随 Platen 转，红色矩形 Window（透明聚氨酯塞，阶梯两段，见下方说明）每转经过 Wafer 下方一次，激光束（红）只在 Window 对准 Wafer 时亮起。
 各层不透明度可在上方单独调；分层展开或剖切后，每一层都看得见。</p></div>
+
+<div class="card"><h2>算法状态</h2>
+<p class="read"><span id="stateText"></span></p>
+<p class="read" id="algoRead"></p>
+<p class="note">完整算法说明见同目录文件 <a href="算法说明.md" style="color:#fbbf24">算法说明.md</a>（模型、检测算法、验证数字、文献与专利出处）。</p></div>
 
 </div></div>
 </div>
@@ -642,7 +643,10 @@ const $=id=>document.getElementById(id);
 const cvP=$('cvProfile').getContext('2d'), cvS=$('cvSig').getContext('2d');
 function drawProfile(){
   const W=1000,H=300; cvP.clearRect(0,0,W,H);
-  const x0=40,x1=960, yBase=250, s=0.085;
+  const x0=40,x1=960, yBase=250;
+  const OX_PX=46; // oxide 截断显示的固定高度（真实 1000 nm 全画会把钨的磨掉过程压扁）
+  const s=(yBase-42-OX_PX)/(HW0+HB0+30); // 钨+阻挡层纵向夸大，按初厚自动拉满
+  const oxY=(r,tt)=>yBase-OX_PX+Math.min(OX_PX-8,(1000-hOx(r,tt))*s); // oxide 顶面（减薄只示意下降，封顶）
   const X=r=>x0+(r+R)/(2*R)*(x1-x0);
   cvP.fillStyle='#64748b';cvP.font='12px sans-serif';cvP.textAlign='center';
   cvP.fillText('晶圆半径 r (mm) →',500,292);
@@ -651,14 +655,14 @@ function drawProfile(){
   cvP.fillStyle='#94a3b8'; cvP.fillText('Si 基底',500,yBase+17);
   const nb=120, bw=(x1-x0)/nb;
   for(let i=0;i<nb;i++){
-    const r=-R+(i+0.5)/nb*2*R, hw=hW(r,t), hb=hB(r,t), ho=hOx(r,t), x=x0+i*bw;
-    cvP.fillStyle='#22d3ee'; cvP.fillRect(x,yBase-ho*s,bw+0.5,ho*s);
-    if(hb>0){cvP.fillStyle='#a78bfa'; cvP.fillRect(x,yBase-ho*s-hb*s,bw+0.5,hb*s)}
-    if(hw>0){cvP.fillStyle='#f59e0b'; cvP.fillRect(x,yBase-ho*s-hb*s-hw*s,bw+0.5,hw*s)}
+    const r=-R+(i+0.5)/nb*2*R, hw=hW(r,t), hb=hB(r,t), oy=oxY(r,t), x=x0+i*bw;
+    cvP.fillStyle='#22d3ee'; cvP.fillRect(x,oy,bw+0.5,yBase-oy);
+    if(hb>0){cvP.fillStyle='#a78bfa'; cvP.fillRect(x,oy-hb*s,bw+0.5,hb*s)}
+    if(hw>0){cvP.fillStyle='#f59e0b'; cvP.fillRect(x,oy-hb*s-hw*s,bw+0.5,hw*s)}
   }
   // 历史曲线保留（RTPC fullscan 式）：每 snapEvery 秒留一条顶面 profile，
   // 不随时间消失；越新越亮，右端标时刻。淡琥珀带 = 最近 8 s 磨掉的部分。
-  const topY=(r,tt)=>yBase-(hOx(r,tt)+hB(r,tt)+hW(r,tt))*s;
+  const topY=(r,tt)=>oxY(r,tt)-(hB(r,tt)+hW(r,tt))*s;
   if(showGhost&&profMode==='h'){
     const tau=Math.max(0,t-8);
     cvP.beginPath();
@@ -709,14 +713,16 @@ function drawProfile(){
   const rs=rHitAt(t), hitP=rs<=R;
   if(hitP){
     cvP.strokeStyle='#e11d48';cvP.setLineDash([5,4]);cvP.beginPath();cvP.moveTo(X(rs),20);cvP.lineTo(X(rs),yBase);cvP.stroke();cvP.setLineDash([]);
-    cvP.fillStyle='#e11d48';cvP.beginPath();cvP.arc(X(rs),profMode==='R'?yBase-(Ropt(rs,t)-0.15)/0.7*(yBase-40):yBase-hOx(rs,t)*s-hB(rs,t)*s-hW(rs,t)*s,5,0,7);cvP.fill();
+    cvP.fillStyle='#e11d48';cvP.beginPath();cvP.arc(X(rs),profMode==='R'?yBase-(Ropt(rs,t)-0.15)/0.7*(yBase-40):topY(rs,t),5,0,7);cvP.fill();
     cvP.fillStyle='#fca5a5';cvP.textAlign='left';cvP.fillText('激光采样 r='+rs.toFixed(0)+' mm',X(rs)+8,32);
   }else{
     cvP.fillStyle='#fca5a5';cvP.textAlign='left';cvP.fillText('激光未命中（Window 转出 Wafer 下方）',40,32);
   }
   cvP.fillStyle='#f59e0b';cvP.fillRect(40,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('钨 W',62,23);
   cvP.fillStyle='#a78bfa';cvP.fillRect(110,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('阻挡层',132,23);
-  cvP.fillStyle='#22d3ee';cvP.fillRect(190,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('oxide',212,23);
+  cvP.fillStyle='#22d3ee';cvP.fillRect(190,14,16,10);cvP.fillStyle='#e2e8f0';cvP.fillText('oxide（截断显示，钨/阻挡层纵向夸大）',212,23);
+  if(profMode==='h'){cvP.strokeStyle='rgba(15,23,42,0.55)';cvP.setLineDash([8,6]);cvP.lineWidth=1.5;
+    cvP.beginPath();cvP.moveTo(x0,yBase-OX_PX/2);cvP.lineTo(x1,yBase-OX_PX/2);cvP.stroke();cvP.setLineDash([])}
   $('profileRead').innerHTML=`t=<b>${t.toFixed(1)} s</b>　中心剩余 W <b>${hW(0,t).toFixed(0)} nm</b>（RR ${RR(0).toFixed(0)} nm/min）　中心阻挡层剩余 <b>${hB(0,t).toFixed(0)} nm</b>　边缘剩余 W <b>${hW(R*0.95,t).toFixed(0)} nm</b>（RR ${RR(R*0.95).toFixed(0)} nm/min）　已清面积 <b>${(clearedFrac(t)*100).toFixed(0)}%</b>　真值终点 t<sub>edge</sub>=<b>${trueEdge().toFixed(1)} s</b>`;
 }
 function drawSig(){
