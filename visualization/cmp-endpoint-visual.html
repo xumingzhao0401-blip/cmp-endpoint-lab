@@ -210,9 +210,11 @@
 <p class="read"><span id="stateText"></span></p>
 <p class="read" id="algoRead"></p>
 <p class="note">完整算法说明见同目录文件 <a href="算法说明.md" style="color:#fbbf24">算法说明.md</a>（模型、检测算法、验证数字、文献与专利出处）。</p></div>
-<div class="card"><h2>截面膜厚剖面 — 同一时刻的 h(r)（纵向夸大）+ 历史 profile 虚线</h2>
-<div class="row"><label><input type="checkbox" id="showGhost" checked> 显示历史 profile（RTPC fullscan 式）</label>
-<span class="note">琥珀虚线 = 5 / 10 / 20 s 前的 profile（越淡越久远），灰虚线 = 初始 profile；淡琥珀带 = 最近 8 s 磨掉的部分，磨掉后不立马消失、随时间渐淡。</span></div>
+<div class="card"><h2>截面剖面 — 膜厚 h(r) / 反射率 R(r) + RTPC 式历史曲线保留</h2>
+<div class="togrow"><span class="toglab">剖面量：</span><button id="btnProfH" class="on">膜厚 h(r)</button><button id="btnProfR">反射率 R(r)</button>
+<label style="margin-left:8px"><input type="checkbox" id="showGhost" checked> 保留历史曲线</label>
+<label>每 <select id="snapEvery"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>30</option></select> s 一条</label></div>
+<div class="row"><span class="note">RTPC fullscan 式：每隔固定秒数保留一条 profile 曲线不消失（越新越亮，右端标时刻），看得出从什么 profile 磨成什么 profile；淡琥珀带 = 最近 8 s 磨掉的部分。</span></div>
 <canvas id="cvProfile" width="1000" height="300"></canvas>
 <p class="read" id="profileRead"></p></div>
 
@@ -246,7 +248,8 @@ const stabT=()=>GRAIN_P[GRAIN].D/RR_MEAN()*60; // 启动爬坡基本结束时刻
 const roughSigma=(r,tt)=>{const g=GRAIN_P[GRAIN]; return SIG_MIN+(g.s0-SIG_MIN)*Math.exp(-(RR(r)/60*tt)/g.D)};
 const scatterF=(r,tt)=>{const s=roughSigma(r,tt); return Math.exp(-Math.pow(4*Math.PI*s/670,2))};
 let t=0, playing=false, speed=2, lastTs=null;
-let showGhost=true;
+let showGhost=true, snapEvery=10, profMode='h'; // 历史曲线保留间隔(s) / 剖面量 h=膜厚 R=反射率
+const snapTimes=()=>{const a=[];for(let tt=0;tt<=t+1e-9;tt+=snapEvery)a.push(tt);return a};
 const RR_MEAN=()=> (RR_C+RR_E)/2;
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let x=Math.imul(a^a>>>15,1|a);x=x+Math.imul(x^x>>>7,61|x)^x;return((x^x>>>14)>>>0)/4294967296}}
 function erf(x){const s=x<0?-1:1;x=Math.abs(x);const t=1/(1+0.3275911*x);
@@ -653,25 +656,60 @@ function drawProfile(){
     if(hb>0){cvP.fillStyle='#a78bfa'; cvP.fillRect(x,yBase-ho*s-hb*s,bw+0.5,hb*s)}
     if(hw>0){cvP.fillStyle='#f59e0b'; cvP.fillRect(x,yBase-ho*s-hb*s-hw*s,bw+0.5,hw*s)}
   }
-  // 历史 profile（RTPC fullscan 式）：磨掉的部分不立马消失——
-  // 淡琥珀带 = 最近 8 s 磨掉的；琥珀虚线 = 5/10/20 s 前的 W 顶面；灰虚线 = 初始 profile。
-  if(showGhost){
-    const topY=(r,tt)=>yBase-(hOx(r,tt)+hB(r,tt)+hW(r,tt))*s;
+  // 历史曲线保留（RTPC fullscan 式）：每 snapEvery 秒留一条顶面 profile，
+  // 不随时间消失；越新越亮，右端标时刻。淡琥珀带 = 最近 8 s 磨掉的部分。
+  const topY=(r,tt)=>yBase-(hOx(r,tt)+hB(r,tt)+hW(r,tt))*s;
+  if(showGhost&&profMode==='h'){
     const tau=Math.max(0,t-8);
     cvP.beginPath();
     for(let i=0;i<=nb;i+=2){const r=-R+i/nb*2*R; const y=topY(r,tau); i===0?cvP.moveTo(X(r),y):cvP.lineTo(X(r),y)}
     for(let i=nb;i>=0;i-=2){const r=-R+i/nb*2*R; cvP.lineTo(X(r),topY(r,t))}
     cvP.closePath(); cvP.fillStyle='rgba(245,158,11,0.20)'; cvP.fill();
-    const dashed=(tt,col)=>{cvP.beginPath();cvP.strokeStyle=col;cvP.setLineDash([6,4]);cvP.lineWidth=1.5;
+    const times=snapTimes(), labStep=Math.max(1,Math.ceil(times.length/13));
+    times.forEach((tt,k)=>{
+      const a=times.length>1?0.15+0.7*(k/(times.length-1)):0.85;
+      cvP.beginPath(); cvP.lineWidth=1.4;
+      cvP.strokeStyle=tt===0?'rgba(226,232,240,0.55)':`rgba(245,158,11,${a.toFixed(2)})`;
       for(let i=0;i<=nb;i+=2){const r=-R+i/nb*2*R; const y=topY(r,tt); i===0?cvP.moveTo(X(r),y):cvP.lineTo(X(r),y)}
-      cvP.stroke();cvP.setLineDash([])};
-    [[5,'rgba(245,158,11,0.45)'],[10,'rgba(245,158,11,0.30)'],[20,'rgba(245,158,11,0.18)']].forEach(([lag,col])=>{if(t-lag>0)dashed(t-lag,col)});
-    dashed(0,'rgba(226,232,240,0.55)');
+      cvP.stroke();
+      if(k%labStep===0||k===times.length-1){
+        cvP.fillStyle='rgba(226,232,240,0.8)'; cvP.font='10px sans-serif'; cvP.textAlign='right';
+        cvP.fillText(tt+'s',X(R)-2,topY(R,tt)-3);
+      }
+    });
+  }
+  // 反射率剖面 R(r)：RTPC fullscan 原生量——信号沿直径的分布，历史曲线同法保留
+  if(profMode==='R'){
+    const Y=v=>yBase-(v-0.15)/(0.85-0.15)*(yBase-40);
+    cvP.fillStyle='rgba(15,23,42,0.88)'; cvP.fillRect(x0,30,x1-x0,yBase-30);
+    cvP.font='11px sans-serif';
+    [0.2,0.4,0.6,0.8].forEach(v=>{
+      cvP.strokeStyle='#334155'; cvP.lineWidth=1; cvP.beginPath();
+      cvP.moveTo(x0,Y(v)); cvP.lineTo(x1,Y(v)); cvP.stroke();
+      cvP.fillStyle='#94a3b8'; cvP.textAlign='right'; cvP.fillText(v.toFixed(1),x0-4,Y(v)+4);
+    });
+    const curve=(tt,col,lw)=>{cvP.beginPath();cvP.strokeStyle=col;cvP.lineWidth=lw;
+      for(let i=0;i<=nb;i+=2){const r=-R+i/nb*2*R; const y=Y(Ropt(r,tt)); i===0?cvP.moveTo(X(r),y):cvP.lineTo(X(r),y)}
+      cvP.stroke()};
+    if(showGhost){
+      const times=snapTimes(), labStep=Math.max(1,Math.ceil(times.length/13));
+      times.forEach((tt,k)=>{
+        const a=times.length>1?0.18+0.55*(k/(times.length-1)):0.7;
+        curve(tt,`rgba(148,163,184,${a.toFixed(2)})`,1.3);
+        if(k%labStep===0||k===times.length-1){
+          cvP.fillStyle='rgba(226,232,240,0.8)'; cvP.font='10px sans-serif'; cvP.textAlign='right';
+          cvP.fillText(tt+'s',X(R)-2,Y(Ropt(R,tt))-3);
+        }
+      });
+    }
+    curve(t,'#e11d48',2.5);
+    cvP.fillStyle='#fca5a5'; cvP.font='12px sans-serif'; cvP.textAlign='left';
+    cvP.fillText('红 = 当前 R(r)　灰 = 历史保留曲线',x0+8,48);
   }
   const rs=rHitAt(t), hitP=rs<=R;
   if(hitP){
     cvP.strokeStyle='#e11d48';cvP.setLineDash([5,4]);cvP.beginPath();cvP.moveTo(X(rs),20);cvP.lineTo(X(rs),yBase);cvP.stroke();cvP.setLineDash([]);
-    cvP.fillStyle='#e11d48';cvP.beginPath();cvP.arc(X(rs),yBase-hOx(rs,t)*s-hB(rs,t)*s-hW(rs,t)*s,5,0,7);cvP.fill();
+    cvP.fillStyle='#e11d48';cvP.beginPath();cvP.arc(X(rs),profMode==='R'?yBase-(Ropt(rs,t)-0.15)/0.7*(yBase-40):yBase-hOx(rs,t)*s-hB(rs,t)*s-hW(rs,t)*s,5,0,7);cvP.fill();
     cvP.fillStyle='#fca5a5';cvP.textAlign='left';cvP.fillText('激光采样 r='+rs.toFixed(0)+' mm',X(rs)+8,32);
   }else{
     cvP.fillStyle='#fca5a5';cvP.textAlign='left';cvP.fillText('激光未命中（Window 转出 Wafer 下方）',40,32);
@@ -803,6 +841,10 @@ $('speed').onchange=e=>speed=parseFloat(e.target.value);
 $('noise').onchange=e=>{noiseOn=e.target.checked;recompute()};
 $('showFit').onchange=e=>{showFit=e.target.checked};
 $('showGhost').onchange=e=>{showGhost=e.target.checked};
+$('snapEvery').onchange=e=>{snapEvery=parseFloat(e.target.value)};
+const setProfMode=m=>{profMode=m;$('btnProfH').classList.toggle('on',m==='h');$('btnProfR').classList.toggle('on',m==='R')};
+$('btnProfH').onclick=()=>setProfMode('h');
+$('btnProfR').onclick=()=>setProfMode('R');
 $('grain').onchange=e=>{GRAIN=parseInt(e.target.value);t=0;recompute()};
 $('winOn').onchange=e=>{winOn=e.target.checked;$('btnWin').classList.toggle('on',winOn);judgeWindow()};
 // 信号图显示开关按钮：亮=显示，暗=隐藏
